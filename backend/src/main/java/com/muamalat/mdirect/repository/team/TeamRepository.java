@@ -37,10 +37,7 @@ SELECT l.assigned_to_user_id AS user_id,
   COUNT(*) FILTER (WHERE sc.code<>'CLOSED')::int AS active,
   COUNT(*) FILTER (WHERE sc.code='CLOSED')::int AS closed,
   COUNT(*) FILTER (
-    WHERE sc.code='CLOSED'
-      AND st.code<>'CLOSED_BY_SYSTEM'
-      AND (st.code || ' ' || st.name) !~* '(closed.?by.?system|auto.?close|expired|tidak.?tertarik|not.?interested|tidak.?eligible|out.?of.?coverage|batal|cancel|tolak|reject|gagal|tidak.?bisa.?dihubungi|nomor.?invalid|tulalit|salah.?sambung|sudah.?punya.?produk|tidak.?lanjut|closed.?lost)'
-      AND (st.code || ' ' || st.name) ~* '(closing|booking.?pembiayaan|akad.?pks|akad.?pembiayaan|pendaftaran.?pks.?berhasil|submit.?form|kbih_submit_form|pencairan|disburse|produk.?terjual|sold|(^|[^a-z])won([^a-z]|$))'
+    WHERE fn_closed_result_class(sc.code,st.outcome_type)='WON'
   )::int AS closed_won,
   COUNT(*) FILTER (WHERE sc.code<>'CLOSED' AND l.due_date<:today)::int AS overdue
 FROM leads l JOIN statuses st ON st.id=l.current_status_id JOIN status_classes sc ON sc.id=st.status_class_id
@@ -134,7 +131,7 @@ FROM (
     AND w.code='CUTI'
     AND a.business_date>=:startDate
     AND a.business_date<=:endDate
-    AND EXTRACT(ISODOW FROM a.business_date) BETWEEN 1 AND 5
+    AND fn_is_business_day(a.business_date)
   UNION
   SELECT lr.applicant_user_id AS user_id, d::date AS leave_day
   FROM leave_requests lr
@@ -148,7 +145,7 @@ FROM (
     AND ls.code='APPROVED'
     AND lr.start_date<=:endDate
     AND lr.end_date>=:startDate
-    AND EXTRACT(ISODOW FROM d) BETWEEN 1 AND 5
+    AND fn_is_business_day(d::date)
 ) cuti
 GROUP BY user_id
 """,
@@ -210,7 +207,7 @@ WHERE a.performed_by IN (:users) AND a.occurred_at>=:start AND a.occurred_at<:en
     return jdbc.queryForObject(
         "SELECT COUNT(*)::int FROM attendance a JOIN work_modes w ON w.id=a.work_mode_id WHERE"
             + " a.user_id IN (:users) AND w.code='CUTI' AND a.business_date>=:startDate AND"
-            + " a.business_date<=:endDate AND EXTRACT(ISODOW FROM a.business_date) BETWEEN 1 AND 5",
+            + " a.business_date<=:endDate AND fn_is_business_day(a.business_date)",
         new MapSqlParameterSource("users", users)
             .addValue("startDate", start)
             .addValue("endDate", end),

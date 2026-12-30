@@ -5,64 +5,16 @@ SET search_path = public;
 -- 1. Working-Day Functions (Monday-Friday ONLY, excluding Saturday & Sunday)
 -- ============================================================================
 
-CREATE OR REPLACE FUNCTION fn_count_working_days(p_start date, p_end date)
-RETURNS integer
-LANGUAGE sql
-IMMUTABLE
-AS $$
-    SELECT CASE
-        WHEN p_start IS NULL OR p_end IS NULL OR p_start > p_end THEN 0
-        ELSE COALESCE((
-            SELECT COUNT(*)::integer
-            FROM generate_series(p_start, p_end, interval '1 day') AS d
-            WHERE EXTRACT(ISODOW FROM d) BETWEEN 1 AND 5
-        ), 0)
-    END;
+CREATE OR REPLACE FUNCTION fn_count_working_days(p_start date,p_end date)
+RETURNS integer LANGUAGE sql STABLE AS $$
+ SELECT count(*)::int FROM generate_series(p_start,p_end,interval '1 day') d WHERE fn_is_business_day(d::date)
 $$;
 
-CREATE OR REPLACE FUNCTION fn_count_user_working_days(
-    p_user_id uuid,
-    p_start date,
-    p_end date
-)
-RETURNS integer
-LANGUAGE sql
-STABLE
-AS $$
-    SELECT CASE
-        WHEN p_user_id IS NULL OR p_start IS NULL OR p_end IS NULL OR p_start > p_end THEN 0
-        ELSE GREATEST(
-            0,
-            fn_count_working_days(p_start, p_end) - COALESCE((
-                SELECT COUNT(DISTINCT leave_day)::integer
-                FROM (
-                    SELECT a.business_date AS leave_day
-                    FROM attendance a
-                    JOIN work_modes wm ON wm.id = a.work_mode_id
-                    WHERE a.user_id = p_user_id
-                      AND wm.code = 'CUTI'
-                      AND a.business_date BETWEEN p_start AND p_end
-                      AND EXTRACT(ISODOW FROM a.business_date) BETWEEN 1 AND 5
-                    UNION
-                    SELECT d::date AS leave_day
-                    FROM leave_requests lr
-                    JOIN leave_statuses ls ON ls.id = lr.status_id
-                    CROSS JOIN LATERAL generate_series(
-                        GREATEST(lr.start_date, p_start),
-                        LEAST(lr.end_date, p_end),
-                        interval '1 day'
-                    ) AS d
-                    WHERE lr.applicant_user_id = p_user_id
-                      AND ls.code = 'APPROVED'
-                      AND lr.start_date <= p_end
-                      AND lr.end_date >= p_start
-                      AND EXTRACT(ISODOW FROM d) BETWEEN 1 AND 5
-                ) weekday_cuti
-            ), 0)
-        )
-    END;
+CREATE OR REPLACE FUNCTION fn_count_user_working_days(p_user_id uuid,p_start date,p_end date)
+RETURNS integer LANGUAGE sql STABLE AS $$
+ SELECT count(*)::int FROM generate_series(p_start,p_end,interval '1 day') d
+ WHERE p_user_id IS NOT NULL AND fn_is_business_day(d::date) AND NOT fn_user_on_leave(p_user_id,d::date)
 $$;
-
 
 -- ============================================================================
 -- 3. Scope, Role & Formatting Helpers (PostgreSQL Single Source of Truth)

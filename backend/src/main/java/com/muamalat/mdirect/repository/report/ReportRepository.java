@@ -175,10 +175,7 @@ SELECT
     COALESCE(SUM(COALESCE(l.amount, 0)) FILTER (
         WHERE sc.code <> 'CLOSED'
            OR (
-             sc.code = 'CLOSED'
-             AND st.code <> 'CLOSED_BY_SYSTEM'
-             AND (st.code || ' ' || st.name) !~* '(closed.?by.?system|auto.?close|system.?close|expired|tidak.?tertarik|not.?interested|tidak.?eligible|out.?of.?coverage|batal|cancel|tolak|reject|gagal|tidak.?bisa.?dihubungi|nomor.?invalid|tulalit|salah.?sambung|sudah.?punya.?produk|tidak.?lanjut|closed.?lost|(^|[^a-z])lost([^a-z]|$))'
-             AND (st.code || ' ' || st.name) ~* '(closing|booking.?pembiayaan|akad.?pks|akad.?pembiayaan|pendaftaran.?pks.?berhasil|submit.?form|kbih_submit_form|pencairan|disburse|berhasil.?closing|produk.?terjual|(^|[^a-z])sold([^a-z]|$)|(^|[^a-z])won([^a-z]|$))'
+             fn_closed_result_class(sc.code, st.outcome_type) = 'WON'
            )
     ), 0) AS total_amount
 """

@@ -19,6 +19,22 @@ public class ActivityRepository {
     this.plainJdbc = plainJdbc;
   }
 
+  public String batch(UUID actor, String type, String description, String results, String keys,
+      String location, Double lat, Double lng, LocalDate today, Instant now, boolean preflight) {
+    var params = new MapSqlParameterSource()
+        .addValue("actor",actor,Types.OTHER).addValue("type",type,Types.VARCHAR)
+        .addValue("description",description,Types.VARCHAR).addValue("results",results,Types.VARCHAR)
+        .addValue("keys",keys,Types.VARCHAR).addValue("location",location,Types.VARCHAR)
+        .addValue("lat",lat,Types.DOUBLE).addValue("lng",lng,Types.DOUBLE)
+        .addValue("today",today,Types.DATE).addValue("now",now.atOffset(ZoneOffset.UTC),Types.TIMESTAMP_WITH_TIMEZONE);
+    try {
+      String sql = preflight
+          ? "SELECT fn_validate_activity_batch(:actor,:type,CAST(:results AS jsonb),:lat,:lng,:today)::text"
+          : "SELECT fn_submit_activity(:actor,:type,:description,CAST(:results AS jsonb),ARRAY(SELECT jsonb_array_elements_text(CAST(:keys AS jsonb))),:location,:lat,:lng,:today,:now)::text";
+      return jdbc.queryForObject(sql,params,String.class);
+    } catch (DataAccessException e) { throw PgErrors.translate(e); }
+  }
+
   public void validateFollowUpPreflight(
       UUID actor,
       UUID leadId,

@@ -23,6 +23,7 @@ export interface WorkSchedule {
 }
 
 export interface AttendanceRecord {
+  latitude?: number | null; longitude?: number | null; locationName?: string | null;
   checkedIn: boolean;
   attendanceId?: string | null;
   businessDate: string;
@@ -67,6 +68,8 @@ export interface User {
 }
 
 export interface Lead {
+  customerPhotoUrl?: string | null;
+  channelId?: string; channel?: string; channelCode?: string; sourceLeadId?: string | null; followedUpOnDate?: boolean;
   leadId: string;
   customerId?: string;
   referenceNo: string;
@@ -120,7 +123,21 @@ export interface Lead {
   groupLabel?: string | null;
 }
 
+export interface LeadSelectionResponse {
+  customers: { customerId: string; clientName: string; referenceNo: string; leads: Lead[] }[];
+  hasMore: boolean; page: number;
+}
+export interface CalendarData {
+  startDate: string; endDate: string; effectiveDays: number;
+  coverage: { dataComplete: boolean; missingYears: number[] };
+  holidays: { date: string; kind: 'NATIONAL_HOLIDAY' | 'COLLECTIVE_LEAVE'; name: string }[];
+  leaves: { leaveRequestId: string; startDate: string; endDate: string; name: string; statusCode: string; reason: string }[];
+  appointments: { leadId: string; customerId: string; clientName: string; referenceNo: string; product: string; date: string; remarks?: string; completed: boolean }[];
+}
+export interface LeadRateStats { date: string; percent: number | null; total: number; open?: number; pending?: number; closed?: number; won?: number; }
+
 export interface LeadBoardGroup {
+  followedUpCount?: number;
   key: string;
   dateKey?: string;
   label: string;
@@ -129,6 +146,7 @@ export interface LeadBoardGroup {
 }
 
 export interface LeadBoardColumn {
+  followedUpCount?: number;
   stage: 'Open' | 'Pending' | 'Closed';
   count: number;
   subtotalAmount: number;
@@ -153,6 +171,7 @@ export interface LeadBoardStaff {
 }
 
 export interface LeadBoardResponse {
+  asOfDate?: string;
   columns: {
     Open: LeadBoardColumn;
     Pending: LeadBoardColumn;
@@ -168,6 +187,7 @@ export interface LeadBoardResponse {
     total: number;
     totalAmount: number;
     overdueCount: number;
+    followUpRate?: { date: string; total: number; open: number; pending: number; closed: number; percent: number | null };
     activeOpenPendingCount: number;
     isPastArchiveDateFilter: boolean;
   };
@@ -268,6 +288,7 @@ export interface TeamMember {
   closedTotal: number;
   closedWon: number;
   closedLost: number;
+  closedNeutral?: number;
   activeCount: number;
   closedCount: number;
   closedWonCount?: number;
@@ -277,8 +298,8 @@ export interface TeamMember {
   rangeDays?: number;
   cutiDays?: number;
   activeWorkDays?: number;
-  avgCallPerDay: number;
-  avgVisitPerDay: number;
+  avgCallPerDay: number | null;
+  avgVisitPerDay: number | null;
   callMet?: boolean;
   visitMet?: boolean;
   onLeave: boolean;
@@ -320,9 +341,11 @@ export interface BranchHeadSummary {
   totalClosedTotal: number;
   totalClosedWon: number;
   totalClosedLost: number;
+  totalClosedNeutral?: number;
 }
 
 export interface MonitoringTeamResponse {
+  workingDayStats?: {dataComplete: boolean; missingYears: number[]};
   supervisor: User;
   members: TeamMember[];
   branchHeads?: BranchHeadSummary[];
@@ -390,6 +413,7 @@ export interface MasterData {
   customerCategories?: MasterItem[];
   leadTypes?: MasterItem[];
   leadSources?: MasterItem[];
+  leadChannels?: MasterItem[];
   workModes?: MasterItem[];
   leaveTypes?: MasterItem[];
   leaveStatuses?: MasterItem[];
@@ -462,6 +486,8 @@ export interface DashboardPriorityCustomer {
 }
 
 export interface DashboardSummary {
+  leadRates?: {date: string; followUpRate: LeadRateStats; successRate: LeadRateStats};
+  workingDayStats?: {dataComplete: boolean; missingYears: number[]; calendarDays: number; businessDays: number; effectiveDays: number};
   startDate: string;
   endDate: string;
   rangeDays: number;
@@ -470,8 +496,8 @@ export interface DashboardSummary {
   activeRmCount: number;
   totalCalls: number;
   totalVisits: number;
-  avgCallPerDay: number;
-  avgVisitPerDay: number;
+  avgCallPerDay: number | null;
+  avgVisitPerDay: number | null;
   callTargetPerDay: number;
   visitTargetPerDay: number;
   chartCallTarget: number;
@@ -512,6 +538,7 @@ export interface DashboardSummary {
     closedCount: number;
     closedWonCount: number;
     closedLostCount: number;
+  closedNeutralCount?: number;
     closedBySystemCount: number;
     overdueCount: number;
     pendingCount: number;
@@ -553,7 +580,7 @@ export interface VisitMapApiItem {
   statusCode?: string | null;
   statusName?: string | null;
   closedResult?: string | null;
-  outcome: 'pending' | 'closed_won' | 'closed_lost';
+  outcome: 'pending' | 'closed_won' | 'closed_lost' | 'closed_neutral';
   outcomeLabel: string;
   amount: number;
   activityType: string;
@@ -588,6 +615,7 @@ export interface VisitMapBranchCluster {
   pendingCount: number;
   closedWonCount: number;
   closedLostCount: number;
+  closedNeutralCount?: number;
   totalCount: number;
   totalAmount: number;
   centerLat: number;
@@ -601,6 +629,7 @@ export interface VisitMapResponse {
     pending: number;
     closedWon: number;
     closedLost: number;
+  closedNeutral?: number;
   };
   branchOptions: VisitMapBranchOption[];
   rmOptions: VisitMapRmOption[];
@@ -703,6 +732,7 @@ async function req<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export interface CreateLeadInput {
+  channelId?: string;
   referenceNo: string;
   clientName: string;
   customerCategoryId: string;
@@ -724,11 +754,20 @@ export const api = {
     req<{ message: string }>('/api/v1/auth/logout', { method: 'POST' }),
   me: () => req<User>('/api/v1/auth/me'),
   master: () => req<MasterData>('/api/v1/master'),
+  calendar: (startDate: string, endDate: string, opts?: {signal?: AbortSignal}) => req<CalendarData>(`/api/v1/calendar?startDate=${startDate}&endDate=${endDate}`, {signal:opts?.signal}),
+  leadSelection: (params: {q?: string; customerId?: string; leadIds?: string[]; page?: number}, opts?: {signal?: AbortSignal}) => {
+    const q=new URLSearchParams();
+    if(params.q) q.set('q',params.q);
+    if(params.customerId) q.set('customerId',params.customerId);
+    if(params.leadIds?.length) q.set('leadIds',params.leadIds.join(','));
+    q.set('page',String(params.page || 0));
+    return req<LeadSelectionResponse>(`/api/v1/leads/selection?${q}`,{signal:opts?.signal});
+  },
   todayAttendance: () => req<AttendanceRecord>('/api/v1/attendance/today'),
-  checkIn: (workMode: string) =>
+  checkIn: (workMode: string, location?: { latitude: number; longitude: number; locationName: string }) =>
     req<AttendanceRecord>('/api/v1/attendance/check-in', {
       method: 'POST',
-      body: JSON.stringify({ workMode }),
+      body: JSON.stringify({ workMode, ...location }),
     }),
   myLeaves: () => req<LeaveRequest[]>('/api/v1/leaves/my'),
   teamLeaveApprovals: () => req<LeaveRequest[]>('/api/v1/leaves/approvals'),
@@ -756,6 +795,7 @@ export const api = {
       quickFilter?: string;
       status?: string;
       source?: string;
+        channel?: string;
       search?: string;
       datePreset?: string;
       startDate?: string;
@@ -771,6 +811,7 @@ export const api = {
     if (params?.quickFilter) q.set('quickFilter', params.quickFilter);
     if (params?.status) q.set('status', params.status);
     if (params?.source) q.set('source', params.source);
+    if (params?.channel) q.set('channel', params.channel);
     if (params?.search) q.set('search', params.search);
     if (params?.datePreset) q.set('datePreset', params.datePreset);
     if (params?.startDate) q.set('startDate', params.startDate);
@@ -828,6 +869,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  submitActivity: (formData: FormData) => req<{ activityId: string }>('/api/v1/activities', { method: 'POST', body: formData }),
   submitFollowUp: (leadId: string, formData: FormData) =>
     req<{ message: string }>(`/api/v1/leads/${leadId}/follow-up`, {
       method: 'POST',

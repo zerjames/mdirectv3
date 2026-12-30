@@ -58,10 +58,11 @@ public class LeadRepository {
       BigDecimal amount,
       String remarks,
       LocalDate today,
-      Instant now) {
+      Instant now, UUID channelId) {
     var params =
         new MapSqlParameterSource()
             .addValue("actor", actor, Types.OTHER)
+            .addValue("channel", channelId, Types.OTHER)
             .addValue("referenceNo", referenceNo, Types.VARCHAR)
             .addValue("clientName", clientName, Types.VARCHAR)
             .addValue("categoryKey", customerCategoryKey, Types.VARCHAR)
@@ -76,9 +77,9 @@ public class LeadRepository {
     try {
       String id =
           jdbc.queryForObject(
-              "SELECT fn_create_own_lead(:actor, :referenceNo, :clientName, :categoryKey,"
+              "SELECT fn_create_own_lead_with_channel(:actor, :referenceNo, :clientName, :categoryKey,"
                   + " :segmentKey, :productKey, :leadTypeKey, :currencyCode, :amount, :remarks,"
-                  + " :today, :now)::text",
+                  + " :today, :now, :channel)::text",
               params,
               String.class);
       return UUID.fromString(id);

@@ -14,6 +14,7 @@ public record MasterResponse(
     List<LookupResponse> customerCategories,
     List<LookupResponse> leadTypes,
     List<LookupResponse> leadSources,
+    List<LookupResponse> leadChannels,
     List<LookupResponse> workModes,
     List<LookupResponse> leaveTypes,
     List<LookupResponse> leaveStatuses,

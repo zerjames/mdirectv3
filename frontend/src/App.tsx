@@ -1,3 +1,4 @@
+import { CalendarPage } from './pages/CalendarPage';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Plus } from 'lucide-react';
 import {
@@ -79,7 +80,7 @@ function parseRouteFromLocation(saved?: Partial<RouteState> | null): RouteState 
       selectedDownlineName: '',
     };
   }
-  if (path === '/my-leaves') {
+  if (path === '/my-leaves' || path === '/calendar') {
     return {
       page: 'my-leaves',
       selectedLeadId: null,
@@ -226,7 +227,7 @@ function buildPathForRoute(state: RouteState): string {
     case 'new-lead':
       return '/my-leads/new';
     case 'my-leaves':
-      return '/my-leaves';
+      return '/calendar';
     case 'leave-requests':
       return '/leave-requests';
     case 'monitoring-team':
@@ -323,6 +324,7 @@ export default function App() {
   const [todayAttendance, setTodayAttendance] = useState<AttendanceRecord | null>(null);
   const [checkInLocationName, setCheckInLocationName] = useState<string>('');
   const [workSchedule, setWorkSchedule] = useState<WorkSchedule>(DEFAULT_WORK_SCHEDULE);
+  const [calendarRequestLeave,setCalendarRequestLeave]=useState(false);
   const [checkInBypassedForLeave, setCheckInBypassedForLeave] = useState<boolean>(false);
 
   const clearSession = useCallback(() => {
@@ -390,6 +392,7 @@ export default function App() {
     setMyLeadCount(Number(u.activeLeadsBadgeCount ?? 0));
     setWorkSchedule(resolveWorkSchedule(u, null));
     if (u.todayAttendance?.checkedIn && u.todayAttendance.workModeCode) {
+      setCheckInLocationName(u.todayAttendance.locationName || '');
       setTodayAttendance(u.todayAttendance);
     } else if (u.attendanceToday) {
       setTodayAttendance({
@@ -499,8 +502,8 @@ export default function App() {
       subtitle: 'Catat prospek baru dari aktivitas NTB, Walk-In Customer, atau hasil event',
     },
     'my-leaves': {
-      title: 'Pengajuan Cuti / Izin (My Leaves)',
-      subtitle: 'Ajukan cuti atau izin harian agar status kehadiran tercatat di database',
+      title: 'Calendar',
+      subtitle: 'Jadwal follow-up, cuti, dan hari libur',
     },
     'leave-requests': {
       title: 'Persetujuan Cuti Tim (Leave Requests)',
@@ -660,6 +663,7 @@ export default function App() {
       }
       leadCount={myLeadCount}
       onNavigate={(k) => {
+        setCalendarRequestLeave(false);
         applyRoute({
           page: k,
           selectedLeadId: null,
@@ -711,6 +715,7 @@ export default function App() {
             });
           }}
           onNavigate={(k, opts) => {
+            setCalendarRequestLeave(Boolean(opts?.requestLeave));
             applyRoute({
               page: k,
               selectedLeadId: null,
@@ -838,10 +843,11 @@ export default function App() {
         />
       )}
 
-      {(page === 'my-leaves' || page === 'leave-requests') && (
+      {page === 'my-leaves' && <CalendarPage user={user} initialRequestLeave={calendarRequestLeave || checkInBypassedForLeave || new URLSearchParams(window.location.search).get('action') === 'request-leave'} onAttendanceRefresh={()=>syncAttendanceFromDb()} onOpenLead={id=>applyRoute({page:'lead-detail',selectedLeadId:id,returnPage:'my-leaves',selectedDownlineNik:'',selectedDownlineName:''})} />}
+      {page === 'leave-requests' && (
         <MyLeavesPage
           user={user}
-          initialTab={page === 'leave-requests' ? 'approvals' : 'my'}
+          initialTab='approvals'
           onBack={() =>
             applyRoute({
               page: 'dashboard',

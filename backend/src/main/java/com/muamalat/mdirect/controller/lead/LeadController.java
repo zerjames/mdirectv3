@@ -56,7 +56,8 @@ public class LeadController {
       @RequestParam(required = false) String startDate,
       @RequestParam(required = false) String endDate,
       @RequestParam(required = false) String groupBy,
-      @RequestParam(required = false) String sort) {
+      @RequestParam(required = false) String sort,
+      @RequestParam(required = false) String channel) {
     return service.board(
         UUID.fromString(actor.getName()),
         scope,
@@ -69,7 +70,14 @@ public class LeadController {
         startDate,
         endDate,
         groupBy,
-        sort);
+        sort, channel);
+  }
+
+  @GetMapping("/selection")
+  public Map<String,Object> selection(Authentication actor,@RequestParam(required=false) String q,
+      @RequestParam(required=false) UUID customerId,@RequestParam(required=false) List<UUID> leadIds,
+      @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size) {
+    return service.selection(UUID.fromString(actor.getName()),q,customerId,leadIds,page,size);
   }
 
   @Operation(summary = "Antrean follow-up pengguna")

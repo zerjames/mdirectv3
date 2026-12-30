@@ -37,8 +37,8 @@ interface VisitMapCardProps {
   onOpenLead: (leadId: string) => void;
 }
 
-type VisitOutcomeKey = 'pending' | 'closed_won' | 'closed_lost';
-type StatusFilter = 'ALL' | 'PENDING' | 'CLOSED_WON' | 'CLOSED_LOST';
+type VisitOutcomeKey = 'pending' | 'closed_won' | 'closed_lost' | 'closed_neutral';
+type StatusFilter = 'ALL' | 'PENDING' | 'CLOSED_WON' | 'CLOSED_LOST' | 'CLOSED_NEUTRAL';
 
 interface VisitCluster {
   key: string;
@@ -65,6 +65,7 @@ function getOutcomeDisplay(outcome: VisitOutcomeKey, labelOverride?: string): {
       popupStyle: 'background:#ECFDF5;color:#059669;border:1px solid #A7F3D0;',
     };
   }
+  if (outcome === 'closed_neutral') return {label: labelOverride || 'Selesai aktivitas', pinFill: '#94A3B8', pinHalo: 'rgba(148,163,184,0.26)', badgeClass: 'bg-gray-100 text-slate-600', popupStyle: 'background:#F1F5F9;color:#475569;'};
   if (outcome === 'closed_lost') {
     return {
       label: labelOverride || 'Closed Lost',
@@ -147,13 +148,16 @@ function createClusterPinIcon(visits: VisitMapPoint[], hasSelected: boolean): L.
   let wonCount = 0;
   let lostCount = 0;
   let pendingCount = 0;
+  let neutralCount=0;
   for (const v of visits) {
     if (v.outcome === 'closed_won') wonCount += 1;
     else if (v.outcome === 'closed_lost') lostCount += 1;
+    else if(v.outcome === 'closed_neutral') neutralCount+=1;
     else pendingCount += 1;
   }
 
   const activeTypes = [
+    neutralCount > 0 ? {count:neutralCount,color:'#94A3B8',halo:'rgba(148,163,184,0.26)'} : null,
     wonCount > 0 ? { count: wonCount, color: '#059669', halo: 'rgba(5,150,105,0.28)' } : null,
     lostCount > 0 ? { count: lostCount, color: '#6B7280', halo: 'rgba(107,114,128,0.28)' } : null,
     pendingCount > 0 ? { count: pendingCount, color: '#C59B48', halo: 'rgba(197,155,72,0.30)' } : null,
@@ -762,6 +766,7 @@ export function VisitMapCard({
                 { key: 'PENDING', label: 'Pending', count: statusCounts.pending },
                 { key: 'CLOSED_WON', label: 'Closed Won', count: statusCounts.closedWon },
                 { key: 'CLOSED_LOST', label: 'Closed Lost', count: statusCounts.closedLost },
+                  { key: 'CLOSED_NEUTRAL', label: 'Selesai aktivitas', count: statusCounts.closedNeutral || 0 },
               ] as const
             ).map((opt) => {
               const active = statusFilter === opt.key;
@@ -957,7 +962,7 @@ export function VisitMapCard({
                         Won: {bg.closedWonCount}
                       </span>
                       <span className="px-2 py-0.5 rounded-full bg-[#F3F4F6] border border-[#D1D5DB] text-[#6B7280]">
-                        Lost: {bg.closedLostCount}
+                        Lost: {bg.closedLostCount} ? Selesai: {bg.closedNeutralCount || 0}
                       </span>
                     </div>
 

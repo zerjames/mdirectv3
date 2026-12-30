@@ -265,6 +265,7 @@ BEGIN
     FROM statuses s
     JOIN status_classes sc ON sc.id = s.status_class_id AND sc.is_active = TRUE
     WHERE s.is_active = TRUE
+      AND s.is_selectable_result = TRUE
       AND UPPER(s.code) NOT LIKE 'DEMO-%'
       AND UPPER(s.name) NOT LIKE 'DEMO %'
       AND (LOWER(s.code) = LOWER(v_st_key) OR LOWER(s.name) = LOWER(v_st_key) OR s.id::text = v_st_key);
@@ -354,6 +355,7 @@ BEGIN
     FROM statuses s
     JOIN status_classes sc ON sc.id = s.status_class_id AND sc.is_active = TRUE
     WHERE s.is_active = TRUE
+      AND s.is_selectable_result = TRUE
       AND UPPER(s.code) NOT LIKE 'DEMO-%'
       AND UPPER(s.name) NOT LIKE 'DEMO %'
       AND (LOWER(s.code) = LOWER(v_st_key) OR LOWER(s.name) = LOWER(v_st_key) OR s.id::text = v_st_key);
@@ -800,10 +802,12 @@ $$;
 -- 7. fn_checkin_attendance
 -- ============================================================================
 
+DROP FUNCTION IF EXISTS fn_checkin_attendance(uuid,text,date);
 CREATE OR REPLACE FUNCTION fn_checkin_attendance(
     p_actor uuid,
     p_work_mode text,
-    p_today date DEFAULT NULL
+    p_today date DEFAULT NULL,
+    p_lat double precision DEFAULT NULL, p_lng double precision DEFAULT NULL, p_location text DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -816,6 +820,10 @@ DECLARE
     v_leave_id uuid := NULL;
     v_row jsonb;
 BEGIN
+    IF v_mode IN ('WFO','WFH') AND (p_lat IS NULL OR p_lng IS NULL OR NOT(p_lat BETWEEN -90 AND 90 AND p_lng BETWEEN -180 AND 180)) THEN
+        RAISE EXCEPTION 'Izin lokasi dan koordinat GPS diperlukan untuk absen WFO/WFH.' USING ERRCODE='P0400';
+    END IF;
+    PERFORM id FROM users WHERE id=p_actor FOR UPDATE;
     IF v_mode = 'LEAVE' THEN
         v_mode := 'CUTI';
     END IF;
@@ -858,8 +866,8 @@ BEGIN
             RAISE EXCEPTION 'Konfigurasi mode kerja tidak ditemukan.' USING ERRCODE = 'P0500';
         END IF;
 
-        INSERT INTO attendance (user_id, business_date, work_mode_id, leave_request_id)
-        VALUES (p_actor, v_today, v_mode_id, v_leave_id)
+        INSERT INTO attendance (user_id, business_date, work_mode_id, leave_request_id, latitude, longitude, location_name)
+        VALUES (p_actor, v_today, v_mode_id, v_leave_id, CASE WHEN v_mode<>'CUTI' THEN p_lat END, CASE WHEN v_mode<>'CUTI' THEN p_lng END, fn_sanitize_location(p_location))
         ON CONFLICT (user_id, business_date) DO NOTHING;
 
         SELECT CASE WHEN UPPER(wm.code) = 'LEAVE' THEN 'CUTI' ELSE UPPER(wm.code) END
@@ -883,7 +891,7 @@ BEGIN
         'workModeName', wm.name,
         'leaveRequestId', a.leave_request_id,
         'checkedInAt', a.created_at,
-        'updatedAt', a.updated_at
+        'updatedAt', a.updated_at, 'latitude', a.latitude, 'longitude', a.longitude, 'locationName', a.location_name
     ) INTO v_row
     FROM attendance a
     JOIN work_modes wm ON wm.id = a.work_mode_id

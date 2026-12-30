@@ -44,4 +44,4 @@ public record LeadView(
     String closedResult,
     Instant createdAt,
     boolean isOverdue,
-    boolean isClosedBySystem) {}
+    boolean isClosedBySystem, String source, String sourceCode, UUID channelId, String channel, String channelCode, UUID sourceLeadId, String outcomeType, String outcomeLabel, String customerAvatarObjectKey) {}

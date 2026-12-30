@@ -2,6 +2,7 @@
 SET search_path = public;
 
 -- 4.3 fn_leads_board
+DROP FUNCTION IF EXISTS fn_leads_board(uuid,text,uuid,text,text,text,text,text,date,date,text,text,date);
 CREATE OR REPLACE FUNCTION fn_leads_board(
     p_actor uuid,
     p_scope text DEFAULT 'my',
@@ -15,7 +16,8 @@ CREATE OR REPLACE FUNCTION fn_leads_board(
     p_end_date date DEFAULT NULL,
     p_group_by text DEFAULT 'none',
     p_sort text DEFAULT 'priority',
-    p_today date DEFAULT NULL
+    p_today date DEFAULT NULL,
+    p_channel text DEFAULT 'ALL'
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -87,10 +89,13 @@ BEGIN
             c.id AS customer_id,
             c.reference_no,
             c.name AS client_name,
+            c.avatar_object_key AS customer_avatar_object_key,
             cc.name AS customer_category,
             cc.code AS customer_category_code,
             lt.name AS leads_type,
             lt.code AS lead_type_code,
+            src.id AS source_lead_id, src.name AS source, src.code AS source_code,
+            ch.id AS channel_id, ch.name AS channel, ch.code AS channel_code,
             seg.name AS segment,
             seg.code AS segment_code,
             p.name AS product,
@@ -144,7 +149,7 @@ BEGIN
                 FROM lead_activities la_t
                 JOIN activities a_t ON a_t.id = la_t.activity_id
                 WHERE la_t.lead_id = l.id
-                  AND (a_t.occurred_at AT TIME ZONE 'Asia/Jakarta')::date = v_today
+                  AND (a_t.occurred_at AT TIME ZONE 'Asia/Jakarta')::date = COALESCE(v_end,v_today)
             ) AS actioned_today,
             COALESCE(
                 fn_sanitize_location(vis.location_address),
@@ -177,6 +182,8 @@ BEGIN
         JOIN products p ON p.id = l.product_id
         JOIN organization_units ou ON ou.id = l.organization_unit_id
         JOIN lead_types lt ON lt.id = l.lead_type_id
+        JOIN lead_channels ch ON ch.id=l.channel_id
+        LEFT JOIN source_lead src ON src.id=l.source_lead_id
         JOIN users u ON u.id = l.assigned_to_user_id
         JOIN statuses st ON st.id = l.current_status_id
         JOIN status_classes sc ON sc.id = st.status_class_id
@@ -227,9 +234,15 @@ BEGIN
             )
         )
     ),
+    business_scoped AS (
+        SELECT * FROM owner_scoped os WHERE
+         (v_source IS NULL OR lower(os.source)=lower(v_source) OR lower(os.source_code)=lower(v_source))
+         AND (p_channel IS NULL OR upper(p_channel)='ALL' OR lower(os.channel)=lower(p_channel) OR lower(os.channel_code)=lower(p_channel) OR os.channel_id::text=p_channel)
+         AND (v_search IS NULL OR (os.client_name || ' ' || os.reference_no || ' ' || os.product || ' ' || os.segment || ' ' || os.leads_type || ' ' || os.customer_category || ' ' || coalesce(os.last_visit_location,'')) ILIKE '%' || v_search || '%')
+    ),
     status_filtered AS (
         SELECT *
-        FROM owner_scoped os
+        FROM business_scoped os
         WHERE v_status = 'ALL'
            OR (v_status = 'ACTIVE' AND os.status_class_code <> 'CLOSED')
            OR (v_status IN ('OPEN', 'PENDING', 'CLOSED') AND os.status_class_code = v_status)
@@ -280,6 +293,8 @@ BEGIN
             COALESCE(df.closed_key::text, '0000-00-00') AS closed_date_key,
             fn_format_date_label_id(df.closed_key, v_today) AS closed_date_label,
             CASE v_group_by
+                WHEN 'channel' THEN df.channel
+                WHEN 'source' THEN coalesce(df.source,'Belum ditentukan')
                 WHEN 'leadsType' THEN COALESCE(NULLIF(BTRIM(df.leads_type), ''), 'Lainnya')
                 WHEN 'segment' THEN COALESCE(NULLIF(BTRIM(df.segment), ''), 'Lainnya')
                 WHEN 'product' THEN COALESCE(NULLIF(BTRIM(df.product), ''), 'Lainnya')
@@ -294,8 +309,8 @@ BEGIN
         )
         AND (
             v_source IS NULL
-            OR LOWER(df.leads_type) = LOWER(v_source)
-            OR LOWER(df.lead_type_code) = LOWER(v_source)
+            OR LOWER(df.source) = LOWER(v_source)
+            OR LOWER(df.source_code) = LOWER(v_source)
         )
         AND (
             v_search IS NULL
@@ -314,12 +329,15 @@ BEGIN
                 'customerId', f.customer_id,
                 'referenceNo', f.reference_no,
                 'clientName', f.client_name,
+                'customerAvatarObjectKey',f.customer_avatar_object_key,
                 'customerCategory', f.customer_category,
                 'customerCategoryCode', f.customer_category_code,
                 'leadsType', f.leads_type,
                 'leadTypeCode', f.lead_type_code,
-                'source', f.leads_type,
-                'sourceCode', f.lead_type_code,
+                'source', coalesce(f.source,'Belum ditentukan'),
+                'sourceCode', f.source_code,
+                'sourceLeadId', f.source_lead_id,
+                'channelId', f.channel_id, 'channel', f.channel, 'channelCode', f.channel_code,
                 'segment', f.segment,
                 'segmentCode', f.segment_code,
                 'product', f.product,
@@ -346,6 +364,7 @@ BEGIN
                 'ownerNik', f.owner_nik,
                 'ownerName', f.owner_name,
                 'actionedToday', f.actioned_today,
+                'followedUpOnDate', f.actioned_today,
                 'lastVisitLocation', f.last_visit_location,
                 'lastVisitLat', f.last_visit_lat,
                 'lastVisitLng', f.last_visit_lng,
@@ -366,6 +385,7 @@ BEGIN
             ROW_NUMBER() OVER (
                 PARTITION BY f.stage
                 ORDER BY
+                    f.actioned_today ASC,
                     CASE WHEN v_sort = 'date-desc' THEN EXTRACT(EPOCH FROM f.sort_ts) END DESC NULLS LAST,
                     CASE WHEN v_sort = 'date-asc' THEN EXTRACT(EPOCH FROM f.sort_ts) END ASC NULLS LAST,
                     CASE WHEN v_sort = 'due-asc' THEN COALESCE(f.due_date, DATE '9999-12-31') END ASC,
@@ -401,7 +421,7 @@ BEGIN
                         jsonb_build_object(
                             'key', v_group_by || '::' || s.stage || '::' || grp.label,
                             'label', grp.label,
-                            'count', grp.cnt,
+                            'count', grp.cnt, 'followedUpCount', grp.followed_up_count,
                             'items', grp.items_json
                         ) ORDER BY grp.cnt DESC, LOWER(grp.label) ASC
                     )
@@ -409,6 +429,7 @@ BEGIN
                         SELECT
                             COALESCE(rc.group_label, 'Lainnya') AS label,
                             COUNT(*)::int AS cnt,
+                            COUNT(*) FILTER(WHERE rc.actioned_today)::int AS followed_up_count,
                             jsonb_agg(rc.card_json ORDER BY rc.card_ord) AS items_json
                         FROM ranked_cards rc
                         WHERE rc.stage = s.stage
@@ -421,7 +442,7 @@ BEGIN
                             'key', dg.closed_date_key,
                             'dateKey', dg.closed_date_key,
                             'label', dg.closed_date_label,
-                            'count', dg.cnt,
+                            'count', dg.cnt, 'followedUpCount', dg.followed_up_count,
                             'items', dg.items_json
                         ) ORDER BY
                             CASE WHEN v_sort = 'date-asc' THEN dg.closed_date_key END ASC,
@@ -432,6 +453,7 @@ BEGIN
                             rc.closed_date_key,
                             rc.closed_date_label,
                             COUNT(*)::int AS cnt,
+                            COUNT(*) FILTER(WHERE rc.actioned_today)::int AS followed_up_count,
                             jsonb_agg(rc.card_json ORDER BY rc.card_ord) AS items_json
                         FROM ranked_cards rc
                         WHERE rc.stage = 'Closed'
@@ -486,6 +508,7 @@ BEGIN
                 ss.stage,
                 jsonb_build_object(
                     'stage', ss.stage,
+                    'followedUpCount', (SELECT count(*) FROM ranked_cards rc WHERE rc.stage=ss.stage AND rc.actioned_today),
                     'count', ss.cnt,
                     'subtotalAmount', ss.subtotal_amount,
                     'items', ss.items_json,
@@ -503,7 +526,9 @@ BEGIN
             )
             FROM qf_counts q
         ),
+        'asOfDate', coalesce(v_end,v_today),
         'summary', jsonb_build_object(
+            'followUpRate', fn_lead_followup_rate((SELECT array_agg(lead_id) FROM business_scoped),coalesce(v_end,v_today)),
             'total', COALESCE((SELECT COUNT(*)::int FROM ranked_cards), 0),
             'totalAmount', COALESCE((SELECT SUM(amount)::numeric(20,2) FROM ranked_cards), 0),
             'overdueCount', COALESCE((SELECT COUNT(*)::int FROM ranked_cards WHERE is_overdue), 0),
@@ -511,9 +536,9 @@ BEGIN
             'isPastArchiveDateFilter', v_is_past_archive
         ),
         'availableSources', COALESCE((
-            SELECT jsonb_agg(DISTINCT os.leads_type ORDER BY os.leads_type)
+            SELECT jsonb_agg(DISTINCT os.source ORDER BY os.source)
             FROM owner_scoped os
-            WHERE NULLIF(BTRIM(os.leads_type), '') IS NOT NULL
+            WHERE os.source IS NOT NULL
         ), '[]'::jsonb),
         'staff', (SELECT staff_json FROM downline_staff)
     ) INTO v_result;

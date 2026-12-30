@@ -36,12 +36,13 @@ public class AttendanceService {
             row.workModeName(),
             row.leaveRequestId(),
             row.checkedInAt(),
-            row.updatedAt());
+            row.updatedAt(),row.latitude(),row.longitude(),row.locationName());
   }
 
   @Transactional
   public AttendanceResponse checkIn(UUID actor, AttendanceRequest request) {
-    String raw = attendance.checkInViaDb(actor, request.workMode(), LocalDate.now(clock));
+    if ((request.latitude()!=null && !Double.isFinite(request.latitude())) || (request.longitude()!=null && !Double.isFinite(request.longitude()))) throw com.muamalat.mdirect.exception.BusinessException.badRequest("Koordinat tidak valid.");
+    String raw = attendance.checkInViaDb(actor, request.workMode(), LocalDate.now(clock), request.latitude(), request.longitude(), request.locationName());
     try {
       return json.readValue(raw, AttendanceResponse.class);
     } catch (Exception e) {

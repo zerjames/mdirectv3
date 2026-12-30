@@ -150,7 +150,7 @@ BEGIN
             (d::date = v_today) AS is_today,
             (EXTRACT(ISODOW FROM d) IN (6, 7)) AS is_weekend,
             CASE
-                WHEN EXTRACT(ISODOW FROM d) IN (6, 7) THEN 0
+                WHEN NOT fn_is_business_day(d::date) THEN 0
                 ELSE (
                     SELECT COUNT(*)::int
                     FROM kpi_users ku
@@ -256,6 +256,7 @@ BEGIN
             )
         )
     ),
+    lead_rate_stats AS (SELECT fn_lead_rates(array_agg(lead_id),v_end) rates FROM scoped_leads_raw),
     period_leads AS (
         SELECT *
         FROM scoped_leads_raw sl
@@ -269,7 +270,8 @@ BEGIN
             COUNT(*) FILTER (WHERE status_class_code = 'CLOSED')::int AS closed_count,
             COUNT(*) FILTER (WHERE is_closed_won)::int AS closed_won_count,
             COUNT(*) FILTER (WHERE is_closed_won AND close_date_key BETWEEN v_start AND v_end)::int AS range_closed_won_count,
-            COUNT(*) FILTER (WHERE status_class_code = 'CLOSED' AND NOT is_closed_by_system AND NOT is_closed_won)::int AS closed_lost_count,
+            COUNT(*) FILTER (WHERE fn_closed_result_class(status_class_code,outcome_type)='LOST')::int AS closed_lost_count,
+            COUNT(*) FILTER (WHERE fn_closed_result_class(status_class_code,outcome_type)='NEUTRAL')::int AS closed_neutral_count,
             COUNT(*) FILTER (WHERE is_overdue)::int AS overdue_count,
             COUNT(*) FILTER (WHERE is_closed_by_system)::int AS closed_by_system_count,
             COUNT(*) FILTER (WHERE status_class_code = 'PENDING' AND NOT is_overdue)::int AS pending_count,
@@ -277,7 +279,8 @@ BEGIN
             COALESCE(SUM(amount) FILTER (WHERE is_closed_won), 0)::numeric(20,2) AS closed_won_amount,
             COALESCE(SUM(amount) FILTER (WHERE is_closed_won AND close_date_key BETWEEN v_start AND v_end), 0)::numeric(20,2) AS range_closed_won_amount,
             COALESCE(SUM(amount) FILTER (WHERE status_class_code <> 'CLOSED'), 0)::numeric(20,2) AS active_pipeline_amount,
-            COALESCE(SUM(amount) FILTER (WHERE status_class_code = 'CLOSED' AND NOT is_closed_by_system AND NOT is_closed_won), 0)::numeric(20,2) AS closed_lost_amount,
+            COALESCE(SUM(amount) FILTER (WHERE fn_closed_result_class(status_class_code,outcome_type)='LOST'), 0)::numeric(20,2) AS closed_lost_amount,
+            COALESCE(SUM(amount) FILTER(WHERE fn_closed_result_class(status_class_code,outcome_type)='NEUTRAL'),0)::numeric(20,2) AS closed_neutral_amount,
             COALESCE(SUM(amount) FILTER (WHERE is_closed_by_system), 0)::numeric(20,2) AS closed_by_system_amount,
             COALESCE(SUM(amount) FILTER (WHERE status_class_code = 'PENDING' AND NOT is_overdue), 0)::numeric(20,2) AS pending_amount,
             COALESCE(SUM(amount) FILTER (WHERE status_class_code = 'OPEN' AND NOT is_overdue), 0)::numeric(20,2) AS open_amount,
@@ -401,6 +404,8 @@ BEGIN
         WHERE ut.user_id = p_actor
     )
     SELECT jsonb_build_object(
+        'leadRates', (SELECT rates FROM lead_rate_stats),
+        'workingDayStats', fn_calendar_coverage(v_start,v_end) || jsonb_build_object('calendarDays',v_range_days,'businessDays',v_working_days,'effectiveDays',(SELECT man_working_days FROM kpi_meta)),
         'startDate', v_start,
         'endDate', v_end,
         'rangeDays', v_range_days,
@@ -410,14 +415,14 @@ BEGIN
         'totalCalls', (SELECT total_calls FROM act_totals),
         'totalVisits', (SELECT total_visits FROM act_totals),
         'avgCallPerDay', CASE
-            WHEN (SELECT man_working_days FROM kpi_meta) > 0
+            WHEN (fn_calendar_coverage(v_start,v_end)->>'dataComplete')::boolean AND (SELECT man_working_days FROM kpi_meta) > 0
                 THEN ROUND((SELECT total_calls FROM act_totals)::numeric / (SELECT man_working_days FROM kpi_meta)::numeric, 1)::double precision
-            ELSE 0.0::double precision
+            ELSE NULL::double precision
         END,
         'avgVisitPerDay', CASE
-            WHEN (SELECT man_working_days FROM kpi_meta) > 0
+            WHEN (fn_calendar_coverage(v_start,v_end)->>'dataComplete')::boolean AND (SELECT man_working_days FROM kpi_meta) > 0
                 THEN ROUND((SELECT total_visits FROM act_totals)::numeric / (SELECT man_working_days FROM kpi_meta)::numeric, 1)::double precision
-            ELSE 0.0::double precision
+            ELSE NULL::double precision
         END,
         'callTargetPerDay', v_call_target,
         'visitTargetPerDay', v_visit_target,
@@ -473,7 +478,7 @@ BEGIN
                 'activeCount', la.active_count,
                 'closedCount', la.closed_count,
                 'closedWonCount', la.closed_won_count,
-                'closedLostCount', la.closed_lost_count,
+                'closedLostCount', la.closed_lost_count, 'closedNeutralCount', la.closed_neutral_count,
                 'closedBySystemCount', la.closed_by_system_count,
                 'overdueCount', la.overdue_count,
                 'pendingCount', la.pending_count,
@@ -481,11 +486,7 @@ BEGIN
                 'activePipelineAmount', la.active_pipeline_amount,
                 'closedWonAmount', la.closed_won_amount,
                 'totalPipeline', (la.active_pipeline_amount + la.closed_won_amount),
-                'successRate', CASE
-                    WHEN la.total_leads > 0
-                        THEN ROUND((la.closed_won_count::numeric * 100.0) / la.total_leads::numeric, 1)::double precision
-                    ELSE 0.0::double precision
-                END,
+                'successRate', (SELECT (rates#>>'{successRate,percent}')::numeric FROM lead_rate_stats),
                 'segments', jsonb_build_array(
                     jsonb_build_object(
                         'key', 'closed',
@@ -524,23 +525,15 @@ BEGIN
                         'pct', CASE WHEN la.total_leads > 0 THEN ROUND((la.overdue_count::numeric * 100.0) / la.total_leads::numeric)::int ELSE 0 END
                     ),
                     jsonb_build_object(
-                        'key', 'closed-system',
-                        'label', 'Closed By System',
-                        'shortLabel', 'System',
-                        'color', '#64748B',
-                        'count', la.closed_by_system_count,
-                        'amount', la.closed_by_system_amount,
-                        'pct', CASE WHEN la.total_leads > 0 THEN ROUND((la.closed_by_system_count::numeric * 100.0) / la.total_leads::numeric)::int ELSE 0 END
-                    ),
-                    jsonb_build_object(
                         'key', 'closed-lost',
-                        'label', 'Tidak Lanjut / Batal',
-                        'shortLabel', 'Tidak Lanjut',
+                        'label', 'Closed Lost (termasuk System)',
+                        'shortLabel', 'Closed Lost',
                         'color', '#9CA3AF',
                         'count', la.closed_lost_count,
                         'amount', la.closed_lost_amount,
                         'pct', CASE WHEN la.total_leads > 0 THEN ROUND((la.closed_lost_count::numeric * 100.0) / la.total_leads::numeric)::int ELSE 0 END
-                    )
+                    ),
+                    jsonb_build_object('key','closed-neutral','label','Selesai aktivitas','shortLabel','Selesai','color','#94A3B8','count',la.closed_neutral_count,'amount',la.closed_neutral_amount,'pct',CASE WHEN la.total_leads>0 THEN round(100.0*la.closed_neutral_count/la.total_leads)::int ELSE 0 END)
                 )
             )
             FROM lead_agg la

@@ -86,7 +86,7 @@ public class UserService {
                           att.workModeName(),
                           att.leaveRequestId(),
                           att.checkedInAt(),
-                          att.updatedAt());
+                          att.updatedAt(),att.latitude(),att.longitude(),att.locationName());
           result.put(
               id,
               new UserProfile(

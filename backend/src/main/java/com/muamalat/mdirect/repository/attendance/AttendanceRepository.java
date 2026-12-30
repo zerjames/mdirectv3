@@ -41,7 +41,7 @@ public class AttendanceRepository {
                     r.get(WORK_MODES.NAME),
                     r.get(ATTENDANCE.LEAVE_REQUEST_ID),
                     r.get(ATTENDANCE.CREATED_AT).toInstant(),
-                    r.get(ATTENDANCE.UPDATED_AT).toInstant()));
+                    r.get(ATTENDANCE.UPDATED_AT).toInstant(),r.get(ATTENDANCE.LATITUDE),r.get(ATTENDANCE.LONGITUDE),r.get(ATTENDANCE.LOCATION_NAME)));
   }
 
   public int insertIfAbsent(UUID user, LocalDate date, UUID mode, UUID leave) {
@@ -106,15 +106,16 @@ public class AttendanceRepository {
     return approvedLeave(user, date).isPresent();
   }
 
-  public String checkInViaDb(UUID actor, String workMode, LocalDate today) {
+  public String checkInViaDb(UUID actor, String workMode, LocalDate today, Double lat, Double lng, String location) {
     var params =
         new MapSqlParameterSource()
             .addValue("actor", actor, Types.OTHER)
+            .addValue("lat", lat, Types.DOUBLE).addValue("lng", lng, Types.DOUBLE).addValue("location", location, Types.VARCHAR)
             .addValue("workMode", workMode, Types.VARCHAR)
             .addValue("today", today, Types.DATE);
     try {
       return jdbc.queryForObject(
-          "SELECT fn_checkin_attendance(:actor, :workMode, :today)::text", params, String.class);
+          "SELECT fn_checkin_attendance(:actor, :workMode, :today, :lat, :lng, :location)::text", params, String.class);
     } catch (DataAccessException e) {
       throw PgErrors.translate(e);
     }

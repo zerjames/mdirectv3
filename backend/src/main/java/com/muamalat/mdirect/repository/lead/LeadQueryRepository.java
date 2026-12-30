@@ -18,10 +18,14 @@ SELECT l.id::text AS "leadId",
        c.id::text AS "customerId",
        c.reference_no AS "referenceNo",
        c.name AS "clientName",
+       c.avatar_object_key AS "customerAvatarObjectKey",
        cc.name AS "customerCategory",
        cc.code AS "customerCategoryCode",
        lt.name AS "leadsType",
        lt.code AS "leadTypeCode",
+       src.name AS "source", src.code AS "sourceCode", src.id::text AS "sourceLeadId",
+       ch.id::text AS "channelId", ch.name AS "channel", ch.code AS "channelCode",
+       lower(st.outcome_type) AS "outcomeType", st.outcome_label AS "outcomeLabel",
 
 
        seg.name AS "segment",
@@ -68,7 +72,7 @@ SELECT l.id::text AS "leadId",
        CASE WHEN sc.code = 'CLOSED' THEN st.name ELSE NULL END AS "closedResult",
        l.created_at AS "createdAt",
        (sc.code <> 'CLOSED' AND l.due_date IS NOT NULL AND l.due_date < :today) AS "isOverdue",
-       (sc.code = 'CLOSED' AND st.code = 'CLOSED_BY_SYSTEM') AS "isClosedBySystem"
+       (sc.code = 'CLOSED' AND st.outcome_type = 'SYSTEM') AS "isClosedBySystem"
 FROM leads l
 JOIN customers c ON c.id = l.customer_id
 JOIN customer_categories cc ON cc.id = c.customer_category_id
@@ -76,6 +80,8 @@ JOIN segments seg ON seg.id = l.segment_id
 JOIN products p ON p.id = l.product_id
 JOIN organization_units ou ON ou.id = l.organization_unit_id
 JOIN lead_types lt ON lt.id = l.lead_type_id
+JOIN lead_channels ch ON ch.id=l.channel_id
+LEFT JOIN source_lead src ON src.id=l.source_lead_id
 
 JOIN users u ON u.id = l.assigned_to_user_id
 JOIN statuses st ON st.id = l.current_status_id
@@ -264,6 +270,18 @@ LEFT JOIN LATERAL (
         LeadRows::comment);
   }
 
+  public List<LeadView> selection(UUID actor,String query,UUID customer,List<UUID> ids,int page,int size,LocalDate today) {
+    var params=new MapSqlParameterSource().addValue("actor",actor,Types.OTHER)
+        .addValue("query",query==null?"":query.trim(),Types.VARCHAR).addValue("customer",customer,Types.OTHER)
+        .addValue("today",today,Types.DATE).addValue("offset",page*size).addValue("limit",size+1);
+    String idFilter="";
+    if(ids!=null && !ids.isEmpty()) { params.addValue("ids",ids); idFilter=" AND l.id IN (:ids)"; }
+    String sql="WITH eligible AS ("+BASE_SQL+" WHERE l.assigned_to_user_id=:actor AND sc.code<>'CLOSED' AND (l.due_date IS NULL OR l.due_date>=:today) AND (l.expired_date IS NULL OR l.expired_date>=:today) AND (CAST(:customer AS uuid) IS NULL OR l.customer_id=:customer)"+idFilter+")"
+        + " , matched AS (SELECT \"customerId\",min(\"clientName\") AS name FROM eligible WHERE (\"clientName\" || ' ' || \"referenceNo\" || ' ' || product || ' ' || segment) ILIKE '%' || :query || '%' GROUP BY \"customerId\" ORDER BY name,\"customerId\" OFFSET :offset LIMIT :limit)"
+        + " SELECT e.* FROM eligible e JOIN matched m ON m.\"customerId\"=e.\"customerId\" ORDER BY m.name,e.\"customerId\",e.\"actionedToday\",e.\"dueDate\",e.\"leadId\"";
+    return jdbc.query(sql,params,LeadRows::lead);
+  }
+
   public String leadsBoardJson(
       UUID actor,
       String scope,
@@ -277,10 +295,11 @@ LEFT JOIN LATERAL (
       LocalDate endDate,
       String groupBy,
       String sort,
-      LocalDate today) {
+      LocalDate today, String channel) {
     var params =
         new MapSqlParameterSource()
             .addValue("actor", actor, Types.OTHER)
+            .addValue("channel", channel, Types.VARCHAR)
             .addValue("scope", scope, Types.VARCHAR)
             .addValue("memberId", memberId, Types.OTHER)
             .addValue("quickFilter", quickFilter, Types.VARCHAR)
@@ -295,7 +314,7 @@ LEFT JOIN LATERAL (
             .addValue("today", today, Types.DATE);
     return jdbc.queryForObject(
         "SELECT fn_leads_board(:actor, :scope, :memberId, :quickFilter, :status, :source, :search,"
-            + " :datePreset, :startDate, :endDate, :groupBy, :sort, :today)::text",
+            + " :datePreset, :startDate, :endDate, :groupBy, :sort, :today, :channel)::text",
         params,
         String.class);
   }

@@ -901,18 +901,21 @@ class BackendIT {
     assertEquals("OTHER", activitiesByCode.get("RENCANA").path("category").asText());
     assertFalse(activitiesByCode.get("RENCANA").path("requiresGeotag").asBoolean());
     String sales = bearer("sales1");
+    mvc.perform(post("/api/v1/attendance/check-in").header("Authorization", sales)
+        .contentType("application/json").content("{\"workMode\":\"WFH\"}"))
+        .andExpect(status().isBadRequest());
     mvc.perform(
             post("/api/v1/attendance/check-in")
                 .header("Authorization", sales)
                 .contentType("application/json")
-                .content("{\"workMode\":\"WFH\"}"))
+                .content("{\"workMode\":\"WFH\",\"latitude\":-6.2,\"longitude\":106.8,\"locationName\":\"Test GPS\"}"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.workModeCode").value("WFH"));
     mvc.perform(
             post("/api/v1/attendance/check-in")
                 .header("Authorization", sales)
                 .contentType("application/json")
-                .content("{\"workMode\":\"WFO\"}"))
+                .content("{\"workMode\":\"WFO\",\"latitude\":-6.2,\"longitude\":106.8}"))
         .andExpect(status().isConflict())
         .andExpect(
             jsonPath("$.message")
