@@ -20,8 +20,7 @@ import {
   TeamMember,
   User,
 } from '../api';
-import { getDateKeyInTimeZone, resolveWorkSchedule } from '../utils/checkInStorage';
-import { shiftDateKey } from '../utils/salesPerformance';
+import { getDateKeyInTimeZone, resolveWorkSchedule, shiftDateKey } from '../utils/displayFormat';
 
 interface LeadsReportPageProps {
   scope: 'my' | 'team';

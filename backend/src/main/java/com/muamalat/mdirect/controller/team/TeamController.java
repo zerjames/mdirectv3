@@ -1,5 +1,6 @@
 package com.muamalat.mdirect.controller.team;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.muamalat.mdirect.dto.response.team.*;
 import com.muamalat.mdirect.service.team.TeamService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -19,12 +20,17 @@ public class TeamController {
   }
 
   @GetMapping("/team")
-  @Operation(summary = "Anggota tim dalam hierarchy dan cakupan unit")
-  public TeamResponse monitoring(
+  @Operation(summary = "Anggota tim dalam hierarchy dan cakupan unit (DB-centric)")
+  public JsonNode monitoring(
       Authentication actor,
       @RequestParam(required = false) String startDate,
-      @RequestParam(required = false) String endDate) {
-    return service.monitoring(UUID.fromString(actor.getName()), startDate, endDate);
+      @RequestParam(required = false) String endDate,
+      @RequestParam(required = false) String status,
+      @RequestParam(required = false) String branchId,
+      @RequestParam(required = false) String search,
+      @RequestParam(required = false) String headUserId) {
+    return service.monitoring(
+        UUID.fromString(actor.getName()), startDate, endDate, status, branchId, search, headUserId);
   }
 
   @GetMapping("/team/rms")
@@ -46,17 +52,21 @@ public class TeamController {
   }
 
   @GetMapping("/team/visits")
-  @Operation(summary = "Kunjungan dalam cakupan akses")
-  public List<VisitResponse> visits(
+  @Operation(summary = "Peta kunjungan, agregasi cabang, dan filter status (DB-centric)")
+  public JsonNode visits(
       Authentication actor,
       @RequestParam(required = false) String startDate,
-      @RequestParam(required = false) String endDate) {
-    return service.visits(UUID.fromString(actor.getName()), startDate, endDate);
+      @RequestParam(required = false) String endDate,
+      @RequestParam(required = false) String branchId,
+      @RequestParam(required = false) String rmNik,
+      @RequestParam(required = false) String status) {
+    return service.visits(
+        UUID.fromString(actor.getName()), startDate, endDate, branchId, rmNik, status);
   }
 
   @GetMapping("/dashboard/summary")
-  @Operation(summary = "Ringkasan dashboard berdasarkan rentang tanggal WIB")
-  public DashboardResponse dashboard(
+  @Operation(summary = "Ringkasan dashboard lengkap berdasarkan rentang tanggal WIB (DB-centric)")
+  public JsonNode dashboard(
       Authentication actor,
       @RequestParam(required = false) String startDate,
       @RequestParam(required = false) String endDate) {

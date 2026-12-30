@@ -16,48 +16,43 @@ import {
 } from 'lucide-react';
 import {
   api,
-  reportApiError,
+  AttendanceRecord,
+  DashboardProductStat,
   DashboardSummary,
   formatDateID,
   formatIDR,
-  Lead,
-  MasterData,
-  TeamMember,
+  isAbortError,
+  reportApiError,
   User,
-  VisitMapApiItem,
   WorkSchedule,
 } from '../api';
 import type { NavKey } from '../components/Layout';
-import { VisitMapBranchOption, VisitMapCard, VisitMapPoint, VisitMapRmOption } from '../components/VisitMapCard';
+import { VisitMapCard } from '../components/VisitMapCard';
 import {
-  getLeadPriorityScore,
-  getMasterPriorityTokens,
-  isLeadOverdue,
-  isPriorityCustomer,
-  MyLeadsQuickFilter,
-} from '../utils/leadPriority';
-import {
-  CheckInMode,
-  DailyCheckInRecord,
+  diffDaysInclusive,
   formatClockWithZone,
+  formatCompactIDR,
+  formatDecimalID,
+  formatJtNumber,
+  formatRangeCompactID,
+  formatRangeShortID,
+  formatShortTrendDateID,
+  getAttendanceDisplayMeta,
   getDateKeyInTimeZone,
-  resolveWorkSchedule,
-  saveDailyCheckIn,
-} from '../utils/checkInStorage';
-import { isClosedBySystemLead, isClosedWonLead } from '../utils/leadOutcome';
-import {
-  TRAFFIC_LIGHT_STYLES,
-  evaluateMemberPerformance,
-  formatAvgID,
   getMetricColorClasses,
-  normalizeAttendanceInfo,
-  sortEvaluatedMembers,
-} from '../utils/salesPerformance';
+  MyLeadsQuickFilter,
+  resolveWorkSchedule,
+  sanitizeLocationDisplay,
+  shiftDateKey,
+  TRAFFIC_LIGHT_STYLES,
+  TrafficLightStatus,
+} from '../utils/displayFormat';
 
 interface DashboardPageProps {
   user: User;
-  checkInRecord?: DailyCheckInRecord | null;
-  onCheckInUpdated?: (record: DailyCheckInRecord) => void;
+  todayAttendance?: AttendanceRecord | null;
+  checkInLocationName?: string;
+  onAttendanceUpdated?: (attendance: AttendanceRecord, locationName?: string) => void;
   onNewLead: () => void;
   onOpenLead: (leadId: string) => void;
   onNavigate: (nav: NavKey, opts?: { quickFilter?: MyLeadsQuickFilter; branchHeadId?: string }) => void;
@@ -65,184 +60,11 @@ interface DashboardPageProps {
   onAttendanceChange?: (attendance: string) => void;
 }
 
-type WorkMode = 'WFO' | 'WFH' | 'Leave';
 type DateRangePreset = '7d' | '14d' | '30d' | 'mtd' | 'custom';
 type DateSortOrder = 'asc' | 'desc';
 type ChartSeriesFilter = 'all' | 'call' | 'visit';
 
-interface DayActivityStat {
-  key: string;
-  label: string;
-  shortDateLabel: string;
-  fullDate: string;
-  isToday: boolean;
-  visit: number;
-  call: number;
-  total: number;
-}
-
-interface ProductStat {
-  product: string;
-  pipeline: number;
-  closing: number;
-  pipelineJt: number;
-  closingJt: number;
-  leadCount: number;
-  wonLeadCount: number;
-}
-
-interface CustomerPriorityGroup {
-  groupKey: string;
-  clientName: string;
-  referenceNo: string;
-  segment: string;
-  customerCategory: string;
-  products: string[];
-  totalAmount: number;
-  priorityRank: 0 | 1 | 2; // 0 = Overdue, 1 = Pending Today, 2 = Actioned
-  compositeRank: number;
-  isMuamalatPrioritas: boolean;
-  overdueDays: number;
-  dueDate: string;
-  visitLocation: string | null;
-  primaryLeadId: string;
-  leadCount: number;
-}
-
-interface EnrichedTeamMember extends TeamMember {
-  overdueCount: number;
-}
-
-const RAW_COORD_REGEX = /-?\d{1,2}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}/;
-const ID_WEEKDAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
-const ID_MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-const DAILY_CALL_TARGET = 10;
-const DAILY_VISIT_TARGET = 2;
-
-function parseDateKeyLocal(key: string): Date {
-  const [y, m, d] = key.split('-').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1);
-}
-
-function formatDateKeyLocal(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function shiftDateKey(baseKey: string, deltaDays: number): string {
-  const d = parseDateKeyLocal(baseKey);
-  d.setDate(d.getDate() + deltaDays);
-  return formatDateKeyLocal(d);
-}
-
-function diffDaysInclusive(startKey: string, endKey: string): number {
-  const s = parseDateKeyLocal(startKey);
-  const e = parseDateKeyLocal(endKey);
-  const diff = Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24));
-  return Math.max(1, diff + 1);
-}
-
-function toBranchDateKeyFromIso(iso?: string | null, timeZone: string = 'Asia/Jakarta'): string | null {
-  if (!iso) return null;
-  const trimmed = iso.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  const dt = new Date(trimmed);
-  if (Number.isNaN(dt.getTime())) return null;
-  return getDateKeyInTimeZone(dt, timeZone);
-}
-
-function formatRangeShortID(startKey: string, endKey: string): string {
-  const s = parseDateKeyLocal(startKey);
-  const e = parseDateKeyLocal(endKey);
-  const sDay = String(s.getDate()).padStart(2, '0');
-  const eDay = String(e.getDate()).padStart(2, '0');
-  const sMon = ID_MONTHS_SHORT[s.getMonth()];
-  const eMon = ID_MONTHS_SHORT[e.getMonth()];
-  if (s.getFullYear() === e.getFullYear() && s.getMonth() === e.getMonth()) {
-    return `${sDay}–${eDay} ${eMon} ${e.getFullYear()}`;
-  }
-  if (s.getFullYear() === e.getFullYear()) {
-    return `${sDay} ${sMon}–${eDay} ${eMon} ${e.getFullYear()}`;
-  }
-  return `${sDay} ${sMon} ${s.getFullYear()}–${eDay} ${eMon} ${e.getFullYear()}`;
-}
-
-function formatRangeCompactID(startKey: string, endKey: string): string {
-  const s = parseDateKeyLocal(startKey);
-  const e = parseDateKeyLocal(endKey);
-  const sDay = String(s.getDate()).padStart(2, '0');
-  const eDay = String(e.getDate()).padStart(2, '0');
-  const sMon = ID_MONTHS_SHORT[s.getMonth()];
-  const eMon = ID_MONTHS_SHORT[e.getMonth()];
-  if (s.getFullYear() === e.getFullYear() && s.getMonth() === e.getMonth()) {
-    return `${sDay}–${eDay} ${eMon}`;
-  }
-  if (s.getFullYear() === e.getFullYear()) {
-    return `${sDay} ${sMon}–${eDay} ${eMon}`;
-  }
-  return `${sDay} ${sMon} ${s.getFullYear()}–${eDay} ${eMon} ${e.getFullYear()}`;
-}
-
-function formatDecimalID(value: number): string {
-  return new Intl.NumberFormat('id-ID', {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  }).format(Number.isFinite(value) ? value : 0);
-}
-
-function getOverdueDays(dueDate?: string | null, timeZone: string = 'Asia/Jakarta'): number {
-  if (!dueDate) return 0;
-  const due = parseDateKeyLocal(dueDate.slice(0, 10));
-  if (Number.isNaN(due.getTime())) return 0;
-  const today = parseDateKeyLocal(getDateKeyInTimeZone(new Date(), timeZone));
-  const diff = Math.floor((today.getTime() - due.getTime()) / (1000 * 60 * 60 * 24));
-  return diff > 0 ? diff : 0;
-}
-
-function sanitizeLocationText(loc?: string | null): string | null {
-  if (!loc) return null;
-  const trimmed = loc.trim();
-  if (!trimmed) return null;
-  if (RAW_COORD_REGEX.test(trimmed)) return 'Lokasi Visit Terverifikasi';
-  return trimmed;
-}
-
-function formatCompactIDR(amount: number): string {
-  const val = Number(amount || 0);
-  if (val <= 0) return 'Rp 0';
-  if (val >= 1_000_000_000) {
-    const m = val / 1_000_000_000;
-    const formatted = new Intl.NumberFormat('id-ID', {
-      minimumFractionDigits: m % 1 === 0 ? 0 : 1,
-      maximumFractionDigits: 2,
-    }).format(m);
-    return `Rp ${formatted} M`;
-  }
-  if (val >= 1_000_000) {
-    const jt = val / 1_000_000;
-    const formatted = new Intl.NumberFormat('id-ID', {
-      minimumFractionDigits: jt < 10 && jt % 1 !== 0 ? 1 : 0,
-      maximumFractionDigits: jt < 10 ? 1 : 0,
-    }).format(jt);
-    return `Rp ${formatted} Jt`;
-  }
-  if (val >= 1_000) {
-    return `Rp ${new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(val / 1_000)} Rb`;
-  }
-  return formatIDR(val);
-}
-
-function formatJtNumber(jt: number): string {
-  if (jt <= 0) return '0';
-  return new Intl.NumberFormat('id-ID', {
-    minimumFractionDigits: jt < 10 && jt % 1 !== 0 ? 1 : 0,
-    maximumFractionDigits: jt < 10 ? 1 : 0,
-  }).format(jt);
-}
-
-function getClosingProgress(item: Pick<ProductStat, 'closing' | 'pipeline' | 'wonLeadCount' | 'leadCount'>): {
+function getClosingProgress(item: Pick<DashboardProductStat, 'closing' | 'pipeline' | 'wonLeadCount' | 'leadCount'>): {
   barWidthPct: number;
   ariaValue: number;
   pctLabel: string;
@@ -270,35 +92,26 @@ function getClosingProgress(item: Pick<ProductStat, 'closing' | 'pipeline' | 'wo
   return { barWidthPct, ariaValue, pctLabel };
 }
 
-function normalizeWorkMode(raw?: string | null): WorkMode {
-  if (!raw) return 'WFO';
-  const v = raw.trim().toLowerCase();
-  if (v === 'wfh' || v === 'wfa') return 'WFH';
-  if (v === 'leave' || v === 'cuti') return 'Leave';
-  return 'WFO';
-}
-
 function resolveCheckInClock(
   user: User,
   schedule: WorkSchedule,
-  checkInRecord?: DailyCheckInRecord | null
+  todayAttendance?: AttendanceRecord | null
 ): string | null {
-  if (user.attendanceCheckedInAt) {
-    const dt = new Date(user.attendanceCheckedInAt);
+  const iso = todayAttendance?.checkedInAt || user.todayAttendance?.checkedInAt || user.attendanceCheckedInAt;
+  if (iso) {
+    const dt = new Date(iso);
     if (!Number.isNaN(dt.getTime())) {
       return formatClockWithZone(dt, schedule);
     }
-  }
-  if (checkInRecord?.checkedInAtWib) {
-    return checkInRecord.checkedInAtWib;
   }
   return null;
 }
 
 export function DashboardPage({
   user,
-  checkInRecord,
-  onCheckInUpdated,
+  todayAttendance,
+  checkInLocationName,
+  onAttendanceUpdated,
   onNewLead,
   onOpenLead,
   onNavigate,
@@ -306,15 +119,7 @@ export function DashboardPage({
   onAttendanceChange,
 }: DashboardPageProps) {
   const isSpv = Boolean(user.canMonitorTeam || user.role === 'SPV' || user.role === 'HQ');
-  const initialTz = user.workSchedule?.timezone || 'Asia/Jakarta';
-  const [master, setMaster] = useState<MasterData>({
-    activities: [],
-    activityResults: [],
-    segments: [],
-    products: [],
-    settings: {},
-  });
-  const workSchedule = useMemo(() => resolveWorkSchedule(user, master), [user, master]);
+  const workSchedule = useMemo(() => resolveWorkSchedule(user, null), [user]);
   const todayKey = useMemo(
     () => getDateKeyInTimeZone(new Date(), workSchedule.timezone),
     [workSchedule.timezone]
@@ -323,27 +128,39 @@ export function DashboardPage({
   // Global Date Range state (default: 7 Hari)
   const [datePreset, setDatePreset] = useState<DateRangePreset>('7d');
   const [startDate, setStartDate] = useState<string>(() =>
-    shiftDateKey(getDateKeyInTimeZone(new Date(), initialTz), -6)
+    shiftDateKey(getDateKeyInTimeZone(new Date(), workSchedule.timezone), -6)
   );
-  const [endDate, setEndDate] = useState<string>(() => getDateKeyInTimeZone(new Date(), initialTz));
+  const [endDate, setEndDate] = useState<string>(() =>
+    getDateKeyInTimeZone(new Date(), workSchedule.timezone)
+  );
 
   // Chart interactive controls
   const [dateSortOrder, setDateSortOrder] = useState<DateSortOrder>('asc');
   const [seriesFilter, setSeriesFilter] = useState<ChartSeriesFilter>('all');
 
-  // Check-in address hover/click popover & KPI details popover
+  // Popovers
   const [checkInPinned, setCheckInPinned] = useState(false);
   const [checkInHovered, setCheckInHovered] = useState(false);
   const checkInPopoverRef = useRef<HTMLDivElement | null>(null);
   const [openKpiTooltip, setOpenKpiTooltip] = useState<'call' | 'visit' | null>(null);
   const kpiTooltipRef = useRef<HTMLDivElement | null>(null);
 
-  // Viewport & proportional Mobile trend chart measurement (Desktop >= 1024px untouched)
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
   const trendChartBoxRef = useRef<HTMLDivElement | null>(null);
   const [trendChartWidth, setTrendChartWidth] = useState<number>(308);
+
+  const [leaveBanner, setLeaveBanner] = useState<{ tone: 'success' | 'error'; message: string } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [rangeLoading, setRangeLoading] = useState(false);
+  const [summaryData, setSummaryData] = useState<DashboardSummary | null>(null);
+
+  const [mobileTab, setMobileTab] = useState<'ringkasan' | 'peta' | 'grafik'>('ringkasan');
+  const [priorityFilter, setPriorityFilter] = useState<'all' | 'priority' | 'due'>('all');
+  const [hoveredDay, setHoveredDay] = useState<string | null>(null);
+  const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
+  const [hoveredProduct, setHoveredProduct] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -382,30 +199,6 @@ export function DashboardPage({
     };
   }, [checkInPinned, openKpiTooltip]);
 
-  const [workMode, setWorkMode] = useState<WorkMode>(() =>
-    normalizeWorkMode(checkInRecord?.mode || user.attendanceToday)
-  );
-
-  useEffect(() => {
-    if (checkInRecord?.mode) {
-      setWorkMode(normalizeWorkMode(checkInRecord.mode));
-    } else if (user.attendanceToday) {
-      setWorkMode(normalizeWorkMode(user.attendanceToday));
-    }
-  }, [checkInRecord?.mode, user.attendanceToday]);
-
-  const [leaveBanner, setLeaveBanner] = useState<{ tone: 'success' | 'error'; message: string } | null>(null);
-
-  const [loading, setLoading] = useState(true);
-  const [rangeLoading, setRangeLoading] = useState(false);
-  const [allLeads, setAllLeads] = useState<Lead[]>([]);
-  const [summaryData, setSummaryData] = useState<DashboardSummary | null>(null);
-  const [apiVisits, setApiVisits] = useState<VisitMapApiItem[]>([]);
-  const [members, setMembers] = useState<EnrichedTeamMember[]>([]);
-
-  // Interactive chart hover/focus state & Mobile section tabs
-  const [mobileTab, setMobileTab] = useState<'ringkasan' | 'peta' | 'grafik'>('ringkasan');
-
   useEffect(() => {
     const el = trendChartBoxRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -418,83 +211,36 @@ export function DashboardPage({
     ro.observe(el);
     return () => ro.disconnect();
   }, [mobileTab, isDesktopViewport]);
-  const [priorityFilter, setPriorityFilter] = useState<'all' | 'priority' | 'due'>('all');
-  const [hoveredDay, setHoveredDay] = useState<string | null>(null);
-  const [hoveredSlice, setHoveredSlice] = useState<string | null>(null);
-  const [hoveredProduct, setHoveredProduct] = useState<string | null>(null);
 
-  // Initial load: master data and leads
+  // Single DB-centric dashboard fetch with 300ms debounce and AbortController (NO leads?status=ALL!)
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
+    const controller = new AbortController();
+    const delayMs = summaryData ? 300 : 0;
+    const timer = window.setTimeout(() => {
+      if (!summaryData) setLoading(true);
+      else setRangeLoading(true);
 
-    async function loadBaseData() {
-      try {
-        const masterRes = await api.master();
-        if (!cancelled) setMaster(masterRes);
-
-        if (isSpv) {
-          const combinedLeads = await api.myLeads({ status: 'ALL', scope: 'team' });
-          if (!cancelled) {
-            setAllLeads(combinedLeads);
+      api
+        .dashboardSummary({ startDate, endDate }, { signal: controller.signal })
+        .then((res) => {
+          setSummaryData(res);
+        })
+        .catch((error) => {
+          if (!isAbortError(error)) reportApiError(error);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setLoading(false);
+            setRangeLoading(false);
           }
-        } else {
-          const leadsRes = await api.myLeads({ status: 'ALL' });
-          if (!cancelled) {
-            setAllLeads(leadsRes);
-          }
-        }
-      } catch (error) {
-        if (!cancelled) reportApiError(error);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
+        });
+    }, delayMs);
 
-    loadBaseData();
     return () => {
-      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [isSpv, todayKey]);
-
-  // Synchronized load whenever Global Date Range changes: Dashboard Summary + Team Visits + Team Performance
-  useEffect(() => {
-    let cancelled = false;
-    setRangeLoading(true);
-
-    async function loadRangeData() {
-      try {
-        const [sumRes, visitsRes, teamRes] = await Promise.all([
-          api.dashboardSummary({ startDate, endDate }),
-          isSpv ? api.teamVisits({ startDate, endDate }) : Promise.resolve([] as VisitMapApiItem[]),
-          isSpv ? api.monitoringTeam({ startDate, endDate }) : Promise.resolve(null),
-        ]);
-        if (!cancelled) {
-          setSummaryData(sumRes);
-          if (isSpv) {
-            setApiVisits(visitsRes);
-            if (teamRes) {
-              setMembers(
-                (teamRes.members || []).map((m) => ({
-                  ...m,
-                  overdueCount: m.overdueCount ?? 0,
-                }))
-              );
-            }
-          }
-        }
-      } catch (error) {
-        if (!cancelled) reportApiError(error);
-      } finally {
-        if (!cancelled) setRangeLoading(false);
-      }
-    }
-
-    loadRangeData();
-    return () => {
-      cancelled = true;
-    };
-  }, [isSpv, startDate, endDate]);
+  }, [startDate, endDate]);
 
   function handleSelectPreset(preset: DateRangePreset) {
     setDatePreset(preset);
@@ -533,30 +279,28 @@ export function DashboardPage({
     }
   }
 
+  const attendanceInfo = useMemo(() => {
+    const raw =
+      todayAttendance?.workModeCode ||
+      user.todayAttendance?.workModeCode ||
+      user.attendanceToday;
+    return getAttendanceDisplayMeta(raw);
+  }, [todayAttendance?.workModeCode, user.todayAttendance?.workModeCode, user.attendanceToday]);
+
+  const isAttendanceLocked = attendanceInfo.isLocked;
+
   async function handleSwitchWorkMode(next: 'WFO' | 'WFH') {
     if (isAttendanceLocked) return;
     setLeaveBanner(null);
     try {
       const savedApi = await api.checkIn(next);
-      const actualMode = (savedApi.workModeCode as CheckInMode) || next;
-      setWorkMode(normalizeWorkMode(actualMode));
+      const actualMode = savedApi.workModeCode || next;
+      const loc =
+        actualMode === 'WFH'
+          ? 'Lokasi Kerja Jarak Jauh (Terverifikasi)'
+          : `${user.unitName || 'Kantor Cabang Bank Muamalat'} (Terverifikasi)`;
       onAttendanceChange?.(actualMode);
-      const checkedDate = savedApi.checkedInAt ? new Date(savedApi.checkedInAt) : new Date();
-      const updatedRec = saveDailyCheckIn(user.userId, {
-        dateKey: savedApi.businessDate || todayKey,
-        mode: actualMode,
-        checkedInAtWib: formatClockWithZone(checkedDate, workSchedule),
-        locationName:
-          checkInRecord?.locationName ||
-          (actualMode === 'WFH'
-            ? 'Lokasi Kerja Jarak Jauh (Terverifikasi)'
-            : `${user.unitName || 'Kantor Cabang Bank Muamalat'} (Terverifikasi)`),
-        cutoffTime: workSchedule.cutoffTime,
-        startTime: workSchedule.startTime,
-        timezone: workSchedule.timezone,
-        timezoneLabel: workSchedule.timezoneLabel,
-      });
-      onCheckInUpdated?.(updatedRec);
+      onAttendanceUpdated?.(savedApi, loc);
       setLeaveBanner({
         tone: 'success',
         message: `Check-in ${actualMode} berhasil disimpan dan terkunci untuk hari ini.`,
@@ -571,7 +315,7 @@ export function DashboardPage({
 
   const cutoffTime = workSchedule.cutoffTime;
   const timezoneLabel = workSchedule.timezoneLabel;
-  const rangeDays = useMemo(() => diffDaysInclusive(startDate, endDate), [startDate, endDate]);
+  const rangeDays = summaryData?.rangeDays ?? diffDaysInclusive(startDate, endDate);
   const shortRangeLabel = useMemo(() => formatRangeShortID(startDate, endDate), [startDate, endDate]);
   const compactRangeLabel = useMemo(() => formatRangeCompactID(startDate, endDate), [startDate, endDate]);
   const mobileRangeLabel = useMemo(() => {
@@ -582,440 +326,87 @@ export function DashboardPage({
     return `Custom ${compactRangeLabel} (${rangeDays} hr)`;
   }, [datePreset, compactRangeLabel, rangeDays]);
 
-  const attendanceInfo = useMemo(() => {
-    const raw = checkInRecord?.mode || user.attendanceToday;
-    return normalizeAttendanceInfo(raw, false);
-  }, [checkInRecord?.mode, user.attendanceToday]);
-
-  const isAttendanceLocked =
-    attendanceInfo.tone === 'wfo' ||
-    attendanceInfo.tone === 'wfh' ||
-    attendanceInfo.tone === 'cuti';
-
   const checkInClock = useMemo(
-    () => resolveCheckInClock(user, workSchedule, checkInRecord),
-    [user, workSchedule, checkInRecord]
+    () => resolveCheckInClock(user, workSchedule, todayAttendance),
+    [user, workSchedule, todayAttendance]
   );
 
   const checkInAddress = useMemo(() => {
-    const fromRec = sanitizeLocationText(checkInRecord?.locationName);
-    if (fromRec) return fromRec;
+    const clean = checkInLocationName ? sanitizeLocationDisplay(checkInLocationName, '') : '';
+    if (clean) return clean;
     if (attendanceInfo.tone === 'cuti') return 'Cuti resmi disetujui';
     if (attendanceInfo.tone === 'wfh') return 'Lokasi Kerja Jarak Jauh (WFH)';
     if (attendanceInfo.tone === 'wfo') return user.unitName || 'Kantor Cabang Bank Muamalat';
     return 'Belum melakukan check-in hari ini';
-  }, [checkInRecord?.locationName, attendanceInfo.tone, user.unitName]);
+  }, [checkInLocationName, attendanceInfo.tone, user.unitName]);
 
-  // Derived lead buckets (synchronized to active period overlap: created <= endDate && (!closed || closed >= startDate)):
-  // - Realisasi Closing counts Closed Won ONLY, synchronized to [startDate, endDate]
-  // - Overdue counts active overdue ONLY (Closed By System is tracked in its own bucket)
-  // - totalPipelineAmount = activePipelineAmount + closedAmount (excludes Closed By System & Closed Lost)
-  const leadStats = useMemo(() => {
-    let totalLeads = 0;
-    let activeCount = 0;
-    let closedCount = 0;
-    let closedWonCount = 0;
-    let rangeClosedWonCount = 0;
-    let closedLostCount = 0;
-    let overdueCount = 0;
-    let closedBySystemCount = 0;
-    let pendingStatusCount = 0;
-    let openStatusCount = 0;
-    let closedAmount = 0;
-    let rangeClosedWonAmount = 0;
-    let activePipelineAmount = 0;
-    let closedDonutAmt = 0;
-    let closedLostDonutAmt = 0;
-    let closedBySystemDonutAmt = 0;
-    let pendingDonutAmt = 0;
-    let openDonutAmt = 0;
-    let overdueDonutAmt = 0;
+  // Direct DB JSON bindings (zero business calculations)
+  const teamStats = summaryData?.teamAttendance ?? {
+    wfo: 0,
+    wfh: 0,
+    cuti: 0,
+    belumCheckIn: 0,
+    present: 0,
+    totalMembers: 0,
+  };
+  const closingSummary = summaryData?.closingSummary ?? {
+    closedWonCount: 0,
+    closedWonAmount: 0,
+    rangeClosedWonCount: 0,
+    rangeClosedWonAmount: 0,
+  };
+  const pipelineDonut = summaryData?.pipelineDonut ?? {
+    totalLeads: 0,
+    activeCount: 0,
+    closedCount: 0,
+    closedWonCount: 0,
+    closedLostCount: 0,
+    closedBySystemCount: 0,
+    overdueCount: 0,
+    pendingCount: 0,
+    openCount: 0,
+    activePipelineAmount: 0,
+    closedWonAmount: 0,
+    totalPipeline: 0,
+    successRate: 0,
+    segments: [],
+  };
+  const productStats = summaryData?.productPipeline ?? [];
+  const downlineMembers = summaryData?.downlineSummary ?? [];
+  const isHqBranchView = Boolean(summaryData?.isHqBranchView);
+  const hqBranchHeads = summaryData?.hqBranchHeads ?? [];
+  const customerGroups = summaryData?.priorityCustomers ?? [];
+  const priorityFilterCounts = summaryData?.priorityFilterCounts ?? { all: 0, priority: 0, due: 0 };
 
-    for (const l of allLeads) {
-      const createdDateKey = toBranchDateKeyFromIso(l.createdAt, workSchedule.timezone);
-      if (createdDateKey && createdDateKey > endDate) continue;
+  const activityKpis = {
+    totalCalls: summaryData?.totalCalls ?? 0,
+    totalVisits: summaryData?.totalVisits ?? 0,
+    activeDays: summaryData?.activeDays ?? 0,
+    activeRmCount: summaryData?.activeRmCount ?? 1,
+    avgCallPerDay: summaryData?.avgCallPerDay ?? 0,
+    avgVisitPerDay: summaryData?.avgVisitPerDay ?? 0,
+    callTarget: summaryData?.callTargetPerDay ?? 10,
+    visitTarget: summaryData?.visitTargetPerDay ?? 2,
+  };
 
-      const amt = Number(l.amount || 0);
-      const statusLower = l.status.toLowerCase();
-      const isClosed = statusLower === 'closed';
-      const closeDateKey = isClosed
-        ? toBranchDateKeyFromIso(l.closedAt, workSchedule.timezone) || createdDateKey
-        : null;
-      if (isClosed && closeDateKey && closeDateKey < startDate) continue;
+  const chartCallTarget = summaryData?.chartCallTarget ?? (isSpv ? activityKpis.callTarget * activityKpis.activeRmCount : activityKpis.callTarget);
+  const chartVisitTarget = summaryData?.chartVisitTarget ?? (isSpv ? activityKpis.visitTarget * activityKpis.activeRmCount : activityKpis.visitTarget);
 
-      totalLeads += 1;
-      const isSystemClosed = isClosedBySystemLead(l, l.closedResult);
-
-      if (isClosed) {
-        closedCount += 1;
-        if (isSystemClosed) {
-          closedBySystemCount += 1;
-          closedBySystemDonutAmt += amt;
-        } else if (isClosedWonLead(l, l.closedResult)) {
-          closedWonCount += 1;
-          closedAmount += amt;
-          closedDonutAmt += amt;
-          if (!closeDateKey || (closeDateKey >= startDate && closeDateKey <= endDate)) {
-            rangeClosedWonCount += 1;
-            rangeClosedWonAmount += amt;
-          }
-        } else {
-          closedLostCount += 1;
-          closedLostDonutAmt += amt;
-        }
-      } else {
-        activeCount += 1;
-        activePipelineAmount += amt;
-        const overdue = isLeadOverdue(l, todayKey);
-        if (overdue) {
-          overdueCount += 1;
-          overdueDonutAmt += amt;
-        } else if (statusLower === 'pending') {
-          pendingStatusCount += 1;
-          pendingDonutAmt += amt;
-        } else {
-          openStatusCount += 1;
-          openDonutAmt += amt;
-        }
-      }
-    }
-
-    return {
-      totalLeads,
-      activeCount,
-      closedCount,
-      closedWonCount,
-      rangeClosedWonCount,
-      closedLostCount,
-      overdueCount,
-      closedBySystemCount,
-      pendingStatusCount,
-      openStatusCount,
-      closedAmount,
-      rangeClosedWonAmount,
-      activePipelineAmount,
-      totalPipelineAmount: activePipelineAmount + closedAmount,
-      donutAmounts: {
-        closed: closedDonutAmt,
-        closedLost: closedLostDonutAmt,
-        closedBySystem: closedBySystemDonutAmt,
-        pending: pendingDonutAmt,
-        open: openDonutAmt,
-        overdue: overdueDonutAmt,
-      },
-    };
-  }, [allLeads, todayKey, startDate, endDate, workSchedule.timezone]);
-
-  // Team attendance metrics (SPV / BM / RH / HQ)
-  const teamStats = useMemo(() => {
-    let wfo = 0;
-    let wfh = 0;
-    let leave = 0;
-    let notCheckedIn = 0;
-
-    for (const m of members) {
-      const rawAtt = (m.attendanceToday || '').trim().toLowerCase();
-      if (m.onLeave || rawAtt === 'cuti' || rawAtt === 'leave') leave += 1;
-      else if (rawAtt === 'wfo') wfo += 1;
-      else if (rawAtt === 'wfh' || rawAtt === 'wfa') wfh += 1;
-      else notCheckedIn += 1;
-    }
-
-    const present = wfo + wfh;
-    return {
-      wfo,
-      wfh,
-      leave,
-      notCheckedIn,
-      present,
-      totalMembers: members.length,
-    };
-  }, [members]);
-
-  // Activity Trend synchronized with active [startDate, endDate]
-  const rawRangeTrend = useMemo<DayActivityStat[]>(() => {
-    const byDate = new Map<string, { visit: number; call: number; total: number }>();
-    for (const item of summaryData?.activityTrend || []) {
-      byDate.set(item.dateKey, {
+  const displayedTrend = useMemo(() => {
+    const raw = (summaryData?.activityTrend || []).map((item) => {
+      const fmt = formatShortTrendDateID(item.dateKey);
+      return {
+        key: item.dateKey,
+        label: fmt.label,
+        fullDate: fmt.fullDate,
+        isToday: Boolean(item.isToday ?? item.dateKey === todayKey),
         visit: Number(item.visit || 0),
         call: Number(item.call || 0),
-        total: Number(item.total || Number(item.visit || 0) + Number(item.call || 0)),
-      });
-    }
-
-    const days: DayActivityStat[] = [];
-    const totalDays = diffDaysInclusive(startDate, endDate);
-    for (let i = 0; i < totalDays; i++) {
-      const key = shiftDateKey(startDate, i);
-      const d = parseDateKeyLocal(key);
-      const rec = byDate.get(key) || { visit: 0, call: 0, total: 0 };
-      const dayNum = String(d.getDate()).padStart(2, '0');
-      const dateShort = `${d.getDate()} ${ID_MONTHS_SHORT[d.getMonth()]}`;
-      days.push({
-        key,
-        label: dateShort,
-        shortDateLabel: `${dayNum} ${ID_MONTHS_SHORT[d.getMonth()]}`,
-        fullDate: d.toLocaleDateString('id-ID', {
-          weekday: 'short',
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-        }),
-        isToday: key === todayKey,
-        visit: rec.visit,
-        call: rec.call,
-        total: rec.call + rec.visit,
-      });
-    }
-    return days;
-  }, [summaryData, startDate, endDate, todayKey]);
-
-  // Sorted trend according to date sort order toggle
-  const displayedTrend = useMemo<DayActivityStat[]>(() => {
-    return dateSortOrder === 'asc' ? rawRangeTrend : [...rawRangeTrend].reverse();
-  }, [rawRangeTrend, dateSortOrder]);
-
-  // Average Call / Hari & Average Visit / Hari metrics (synced to active date range)
-  const activityKpis = useMemo(() => {
-    const totalCalls =
-      summaryData?.totalCalls ?? rawRangeTrend.reduce((acc, d) => acc + d.call, 0);
-    const totalVisits =
-      summaryData?.totalVisits ?? rawRangeTrend.reduce((acc, d) => acc + d.visit, 0);
-    const activeDays = Math.max(1, summaryData?.activeDays ?? rangeDays);
-    const activeRmCount = Math.max(1, summaryData?.activeRmCount ?? 1);
-    const avgCallPerDay =
-      summaryData?.avgCallPerDay ??
-      Number((totalCalls / (isSpv ? activeRmCount * activeDays : activeDays)).toFixed(1));
-    const avgVisitPerDay =
-      summaryData?.avgVisitPerDay ??
-      Number((totalVisits / (isSpv ? activeRmCount * activeDays : activeDays)).toFixed(1));
-
-    return {
-      totalCalls,
-      totalVisits,
-      activeDays,
-      activeRmCount,
-      avgCallPerDay,
-      avgVisitPerDay,
-      callTarget: summaryData?.callTargetPerDay ?? DAILY_CALL_TARGET,
-      visitTarget: summaryData?.visitTargetPerDay ?? DAILY_VISIT_TARGET,
-    };
-  }, [summaryData, rawRangeTrend, rangeDays, isSpv]);
-
-  // Evaluated & sorted downline performance (Merah -> Kuning -> Hijau -> Cuti, synced to Global Date Range)
-  const evaluatedDownline = useMemo(
-    () =>
-      sortEvaluatedMembers(
-        members.map((m) =>
-          evaluateMemberPerformance(m, activityKpis.callTarget, activityKpis.visitTarget)
-        )
-      ),
-    [members, activityKpis.callTarget, activityKpis.visitTarget]
-  );
-
-  // HQ Branch Head summary list (consistent with Monitoring Team Level 1)
-  const isHqBranchView = useMemo(
-    () => user.role === 'HQ' && members.some((m) => m.role === 'SPV'),
-    [user.role, members]
-  );
-
-  const hqBranchHeads = useMemo(() => {
-    if (!isHqBranchView) return [];
-    const heads = members.filter((m) => m.role === 'SPV');
-    const rmEvaluated = evaluatedDownline.filter((item) => item.member.role === 'RM');
-
-    return heads
-      .map((head) => {
-        const unitName = head.unitName || head.mktCodes || head.unitCode || 'Cabang';
-        const att = normalizeAttendanceInfo(head.attendanceToday, Boolean(head.onLeave));
-        const rms = rmEvaluated.filter((item) => {
-          const m = item.member;
-          if (head.unitId && m.unitId) return m.unitId === head.unitId;
-          if (head.unitCode && m.unitCode) return m.unitCode === head.unitCode;
-          return (m.unitName || m.mktCodes) === unitName;
-        });
-
-        let redCount = 0;
-        let yellowCount = 0;
-        let greenCount = 0;
-        let cutiCount = 0;
-        let totalActiveLeads = 0;
-        let totalClosedWon = 0;
-
-        for (const r of rms) {
-          if (r.status === 'RED') redCount += 1;
-          else if (r.status === 'YELLOW') yellowCount += 1;
-          else if (r.status === 'GREEN') greenCount += 1;
-          else cutiCount += 1;
-          totalActiveLeads += r.member.activeCount;
-          totalClosedWon += r.closedWonCount;
-        }
-
-        return {
-          head,
-          unitName,
-          attendanceDisplay: att.label,
-          attendanceTone: att.tone,
-          rmCount: rms.length,
-          redCount,
-          yellowCount,
-          greenCount,
-          cutiCount,
-          totalActiveLeads,
-          totalClosedWon,
-        };
-      })
-      .sort((a, b) => {
-        if (b.redCount !== a.redCount) return b.redCount - a.redCount;
-        if (b.yellowCount !== a.yellowCount) return b.yellowCount - a.yellowCount;
-        return a.head.name.localeCompare(b.head.name, 'id');
-      });
-  }, [isHqBranchView, members, evaluatedDownline]);
-
-  // Product breakdown (100% synced with Donut Total Nilai Pipeline:
-  // excludes Overdue Closed By System and Closed Lost / Tidak Lanjut / Batal)
-  const productStats = useMemo<ProductStat[]>(() => {
-    const map = new Map<string, { pipeline: number; closing: number; leadCount: number; wonLeadCount: number }>();
-    for (const l of allLeads) {
-      const createdDateKey = toBranchDateKeyFromIso(l.createdAt, workSchedule.timezone);
-      if (createdDateKey && createdDateKey > endDate) continue;
-
-      const statusLower = l.status.toLowerCase();
-      const isClosed = statusLower === 'closed';
-      const closeDateKey = isClosed
-        ? toBranchDateKeyFromIso(l.closedAt, workSchedule.timezone) || createdDateKey
-        : null;
-      if (isClosed && closeDateKey && closeDateKey < startDate) continue;
-
-      const isSystemClosed = isClosed && isClosedBySystemLead(l, l.closedResult);
-      const isWon = isClosed && !isSystemClosed && isClosedWonLead(l, l.closedResult);
-      const isLost = isClosed && !isSystemClosed && !isWon;
-
-      if (isSystemClosed || isLost) continue;
-
-      const prod = (l.product || 'OTHERS').trim();
-      const cur = map.get(prod) || { pipeline: 0, closing: 0, leadCount: 0, wonLeadCount: 0 };
-      const amt = Number(l.amount || 0);
-      cur.pipeline += amt;
-      if (isWon) {
-        if (!closeDateKey || (closeDateKey >= startDate && closeDateKey <= endDate)) {
-          cur.closing += amt;
-          cur.wonLeadCount += 1;
-        }
-      }
-      cur.leadCount += 1;
-      map.set(prod, cur);
-    }
-    return Array.from(map.entries())
-      .map(([product, v]) => ({
-        product,
-        pipeline: v.pipeline,
-        closing: v.closing,
-        pipelineJt: v.pipeline / 1_000_000,
-        closingJt: v.closing / 1_000_000,
-        leadCount: v.leadCount,
-        wonLeadCount: v.wonLeadCount,
-      }))
-      .sort((a, b) => b.pipeline - a.pipeline || b.closing - a.closing);
-  }, [allLeads, startDate, endDate, workSchedule.timezone]);
-
-  const maxProductPipeline = useMemo(
-    () => Math.max(1, ...productStats.map((p) => p.pipeline)),
-    [productStats]
-  );
-
-  const masterPriorityTokens = useMemo(() => getMasterPriorityTokens(master), [master]);
-
-  // Multi-product customer priority grouping (RM)
-  const customerGroups = useMemo<CustomerPriorityGroup[]>(() => {
-    const activeLeads = allLeads.filter((l) => l.status.toLowerCase() !== 'closed');
-    const byCustomer = new Map<string, Lead[]>();
-
-    for (const l of activeLeads) {
-      const key = (l.referenceNo || '').trim() || l.clientName.trim().toUpperCase();
-      const list = byCustomer.get(key) || [];
-      list.push(l);
-      byCustomer.set(key, list);
-    }
-
-    const groups: CustomerPriorityGroup[] = [];
-    for (const [groupKey, list] of byCustomer.entries()) {
-      const ranked = list.map((l) => {
-        const overdue = isLeadOverdue(l, todayKey);
-        const rank: 0 | 1 | 2 = overdue ? 0 : !l.actionedToday ? 1 : 2;
-        const compositeRank = getLeadPriorityScore(l, todayKey, masterPriorityTokens);
-        const isPriority = isPriorityCustomer(l, masterPriorityTokens);
-        return {
-          lead: l,
-          overdue,
-          rank,
-          compositeRank,
-          isPriority,
-          overdueDays: overdue ? getOverdueDays(l.dueDate, workSchedule.timezone) : 0,
-        };
-      });
-      ranked.sort((a, b) => {
-        if (a.overdue !== b.overdue) return a.overdue ? 1 : -1;
-        if (a.compositeRank !== b.compositeRank) return a.compositeRank - b.compositeRank;
-        const da = a.lead.dueDate || '9999-12-31';
-        const db = b.lead.dueDate || '9999-12-31';
-        if (da !== db) return da.localeCompare(db);
-        return Number(b.lead.amount || 0) - Number(a.lead.amount || 0);
-      });
-
-      const primary = ranked[0];
-      const products: string[] = [];
-      for (const item of list) {
-        const p = (item.product || '').trim();
-        if (p && !products.includes(p)) products.push(p);
-      }
-
-      const isMuamalatPrioritas = ranked.some((r) => r.isPriority);
-      const visitLocation =
-        list.map((l) => sanitizeLocationText(l.lastVisitLocation)).find((v) => v !== null) ?? null;
-
-      const compositeRank =
-        primary.rank === 1
-          ? isMuamalatPrioritas
-            ? 0
-            : 1
-          : primary.rank === 2
-          ? isMuamalatPrioritas
-            ? 2
-            : 3
-          : isMuamalatPrioritas
-          ? 4
-          : 5;
-
-      groups.push({
-        groupKey,
-        clientName: primary.lead.clientName,
-        referenceNo: primary.lead.referenceNo,
-        segment: primary.lead.segment,
-        customerCategory: primary.lead.customerCategory,
-        products,
-        totalAmount: list.reduce((sum, l) => sum + Number(l.amount || 0), 0),
-        priorityRank: primary.rank,
-        compositeRank,
-        isMuamalatPrioritas,
-        overdueDays: primary.overdueDays,
-        dueDate: primary.lead.dueDate,
-        visitLocation,
-        primaryLeadId: primary.lead.leadId,
-        leadCount: list.length,
-      });
-    }
-
-    groups.sort((a, b) => {
-      if (a.compositeRank !== b.compositeRank) return a.compositeRank - b.compositeRank;
-      const da = a.dueDate || '9999-12-31';
-      const db = b.dueDate || '9999-12-31';
-      if (da !== db) return da.localeCompare(db);
-      return b.totalAmount - a.totalAmount;
+        total: Number(item.total || 0),
+      };
     });
-
-    return groups;
-  }, [allLeads, todayKey, masterPriorityTokens]);
+    return dateSortOrder === 'asc' ? raw : [...raw].reverse();
+  }, [summaryData?.activityTrend, dateSortOrder, todayKey]);
 
   const filteredCustomerGroups = useMemo(() => {
     if (priorityFilter === 'priority') return customerGroups.filter((g) => g.isMuamalatPrioritas);
@@ -1023,82 +414,21 @@ export function DashboardPage({
     return customerGroups;
   }, [customerGroups, priorityFilter]);
 
-  const priorityFilterCounts = useMemo(
-    () => ({
-      all: customerGroups.length,
-      priority: customerGroups.filter((g) => g.isMuamalatPrioritas).length,
-      due: customerGroups.filter((g) => g.priorityRank === 0 || g.priorityRank === 1).length,
-    }),
-    [customerGroups]
-  );
-
-  // Donut segments definition (hide 0-count rows in legend per requirement B.4)
+  // SVG stroke-dasharray geometry (pure display presentation from DB segment counts)
   const donutSegments = useMemo(() => {
-    const total = leadStats.totalLeads;
-    const raw = [
-      {
-        key: 'closed',
-        label: 'Closed Won',
-        shortLabel: 'Closed Won',
-        count: leadStats.closedWonCount,
-        amount: leadStats.donutAmounts.closed,
-        color: '#059669',
-      },
-      {
-        key: 'pending',
-        label: 'Pending',
-        shortLabel: 'Pending',
-        count: leadStats.pendingStatusCount,
-        amount: leadStats.donutAmounts.pending,
-        color: '#C59B48',
-      },
-      {
-        key: 'open',
-        label: 'Open',
-        shortLabel: 'Open',
-        count: leadStats.openStatusCount,
-        amount: leadStats.donutAmounts.open,
-        color: '#5B2C91',
-      },
-      {
-        key: 'overdue',
-        label: 'Overdue',
-        shortLabel: 'Overdue',
-        count: leadStats.overdueCount,
-        amount: leadStats.donutAmounts.overdue,
-        color: '#DC2626',
-      },
-      {
-        key: 'closed-system',
-        label: 'Closed By System',
-        shortLabel: 'System',
-        count: leadStats.closedBySystemCount,
-        amount: leadStats.donutAmounts.closedBySystem,
-        color: '#64748B',
-      },
-      {
-        key: 'closed-lost',
-        label: 'Tidak Lanjut / Batal',
-        shortLabel: 'Tidak Lanjut',
-        count: leadStats.closedLostCount,
-        amount: leadStats.donutAmounts.closedLost,
-        color: '#9CA3AF',
-      },
-    ];
-
+    const total = pipelineDonut.totalLeads;
     const r = 46;
     const circumference = 2 * Math.PI * r;
     let offset = 0;
 
-    return raw.map((seg) => {
-      const pct = total > 0 ? Math.round((seg.count / total) * 100) : 0;
+    return (pipelineDonut.segments || []).map((seg) => {
       const fraction = total > 0 ? seg.count / total : 0;
       const dashLength = fraction * circumference;
       const dashOffset = -offset;
       offset += dashLength;
-      return { ...seg, pct, dashLength, dashOffset, circumference, r };
+      return { ...seg, dashLength, dashOffset, circumference, r };
     });
-  }, [leadStats]);
+  }, [pipelineDonut.segments, pipelineDonut.totalLeads]);
 
   const visibleDonutLegend = useMemo(
     () => donutSegments.filter((seg) => seg.count > 0),
@@ -1109,22 +439,13 @@ export function DashboardPage({
   const activeDayStat = displayedTrend.find((d) => d.key === hoveredDay) || null;
   const activeProductStat = productStats.find((p) => p.product === hoveredProduct) || null;
 
-  const successRatePct =
-    leadStats.totalLeads > 0 ? (leadStats.closedWonCount / leadStats.totalLeads) * 100 : 0;
+  const successRatePct = Number(pipelineDonut.successRate ?? 0);
   const successRateLabel =
     successRatePct <= 0
       ? '0%'
       : Math.round(successRatePct * 10) % 10 === 0
       ? `${Math.round(successRatePct)}%`
       : `${formatDecimalID(successRatePct)}%`;
-
-  // Trend chart scale, targets (multiplied by activeRmCount for team view), and empty check
-  const chartCallTarget = isSpv
-    ? activityKpis.callTarget * activityKpis.activeRmCount
-    : activityKpis.callTarget;
-  const chartVisitTarget = isSpv
-    ? activityKpis.visitTarget * activityKpis.activeRmCount
-    : activityKpis.visitTarget;
 
   const hasTrendActivity = useMemo(() => {
     return displayedTrend.some((d) => {
@@ -1161,123 +482,12 @@ export function DashboardPage({
     if (chartMaxVal <= 10) return [0, 2, 4, 6, 8, 10];
     const step = chartMaxVal <= 20 ? 4 : Math.ceil(chartMaxVal / 5 / 2) * 2;
     const ticks: number[] = [];
-    for (let v = 0; v <= chartMaxVal; v += step) {
-      ticks.push(v);
-    }
+    for (let v = 0; v <= chartMaxVal; v += step) ticks.push(v);
     if (ticks[ticks.length - 1] !== chartMaxVal) ticks.push(chartMaxVal);
     return ticks;
   }, [chartMaxVal]);
 
   const hideBarDirectNumbers = displayedTrend.length >= 14;
-
-  // Geotagged RM Visit points directly from /api/v1/team/visits synced with latest lead status (strictly Pending & Closed, valid finite coords)
-  const visitMapPoints = useMemo<VisitMapPoint[]>(() => {
-    if (!isSpv) return [];
-    const leadById = new Map(allLeads.map((l) => [l.leadId, l]));
-    const points: VisitMapPoint[] = [];
-    for (const v of apiVisits) {
-      const latestLead = leadById.get(v.leadId);
-      const effectiveStatus = latestLead?.status || v.status || '';
-      const effectiveStatusCode = latestLead?.statusCode || v.statusCode || null;
-      const effectiveStatusName = latestLead?.statusName || v.statusName || null;
-      const effectiveClosedResult =
-        latestLead?.closedResult ||
-        v.closedResult ||
-        ((effectiveStatus || '').trim().toLowerCase().startsWith('closed') ? effectiveStatusName : null);
-      const s = effectiveStatus.trim().toLowerCase();
-      const isClosed =
-        s === 'closed' ||
-        s.startsWith('closed') ||
-        (effectiveStatusCode || '').trim().toUpperCase() === 'CLOSED_BY_SYSTEM';
-      if (s !== 'pending' && !isClosed) continue;
-      if (v.lat === null || v.lat === undefined || v.lng === null || v.lng === undefined) continue;
-      if ((typeof v.lat === 'string' && String(v.lat).trim() === '') || (typeof v.lng === 'string' && String(v.lng).trim() === '')) continue;
-      const lat = Number(v.lat);
-      const lng = Number(v.lng);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) continue;
-      points.push({
-        id: v.id,
-        leadId: v.leadId,
-        clientName: v.clientName,
-        rmNik: v.rmNik,
-        rmName: v.rmName,
-        branchId: v.branchId || null,
-        branchCode: v.branchCode || null,
-        branchName: v.branchName || null,
-        branchRegion: v.branchRegion || null,
-        bmName: v.bmName || null,
-        product: v.product,
-        status: isClosed ? 'Closed' : 'Pending',
-        statusCode: effectiveStatusCode,
-        statusName: effectiveStatusName,
-        closedResult: effectiveClosedResult,
-        amount: Number(v.amount || 0),
-        activityType: v.activityType,
-        activityResult: v.activityResult,
-        visitLocation: sanitizeLocationText(v.visitLocation) || 'Lokasi Visit Terverifikasi',
-        lat,
-        lng,
-        visitedAt: v.visitedAt,
-        photoPath: v.photoPath || null,
-        photoName: v.photoName || null,
-      });
-    }
-    return points;
-  }, [isSpv, apiVisits, allLeads]);
-
-  const visitMapBranchOptions = useMemo<VisitMapBranchOption[]>(() => {
-    const map = new Map<string, VisitMapBranchOption>();
-    const bmByUnit = new Map<string, string>();
-    for (const m of members) {
-      const bId = m.unitId || m.unitName || '';
-      if (!bId) continue;
-      if (m.role === 'SPV' && !bmByUnit.has(bId)) {
-        bmByUnit.set(bId, m.name);
-      }
-    }
-    for (const m of members) {
-      if (m.role === 'HQ') continue;
-      const bId = m.unitId || m.unitName || '';
-      if (!bId) continue;
-      if (!map.has(bId)) {
-        map.set(bId, {
-          branchId: bId,
-          branchName: m.unitName || bId,
-          bmName: bmByUnit.get(bId) || null,
-          region: m.region || null,
-        });
-      }
-    }
-    for (const v of visitMapPoints) {
-      const bId = v.branchId || v.branchName || '';
-      if (!bId) continue;
-      if (!map.has(bId)) {
-        map.set(bId, {
-          branchId: bId,
-          branchName: v.branchName || bId,
-          bmName: v.bmName || bmByUnit.get(bId) || null,
-          region: v.branchRegion || null,
-        });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => a.branchName.localeCompare(b.branchName));
-  }, [members, visitMapPoints]);
-
-  const isMultiBranchSupervisor = useMemo(
-    () => user.role === 'HQ' || visitMapBranchOptions.length > 1,
-    [user.role, visitMapBranchOptions.length]
-  );
-
-  const visitMapRmOptions = useMemo<VisitMapRmOption[]>(() => {
-    const rmOnly = members.filter((m) => m.role === 'RM');
-    const source = rmOnly.length > 0 ? rmOnly : members;
-    return source.map((m) => ({
-      nik: m.nik,
-      name: m.name,
-      branchId: m.unitId || m.unitName || null,
-      branchName: m.unitName || null,
-    }));
-  }, [members]);
 
   const attendanceDotColor =
     attendanceInfo.tone === 'cuti'
@@ -1290,7 +500,7 @@ export function DashboardPage({
 
   return (
     <div className="space-y-6 lg:-mt-4 min-w-0">
-      {/* MOBILE SECTION TABS (< lg, 412px friendly) */}
+      {/* MOBILE SECTION TABS */}
       <div
         role="tablist"
         aria-label="Bagian Dashboard"
@@ -1327,10 +537,9 @@ export function DashboardPage({
         })}
       </div>
 
-      {/* 1. SATU BARIS ATAS COMPACT: Status Kerja & Check-In (hover/klik alamat), Cut-Off, Rentang Tanggal, Ajukan Cuti, Aksi Utama */}
+      {/* 1. SATU BARIS ATAS COMPACT */}
       <div className="bg-white border border-[#E5E7EB] rounded-xl px-3 sm:px-3.5 py-2.5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-2.5">
-          {/* Baris 1 Mobile / Left Desktop: Work Mode (only before check-in) + Read-Only Locked Check-in Badge + Cut-Off */}
           <div className="flex flex-wrap items-center justify-between lg:justify-start gap-x-1.5 gap-y-1.5 lg:gap-2 min-w-0">
             {!isSpv && !isAttendanceLocked && (
               <div
@@ -1351,7 +560,6 @@ export function DashboardPage({
               </div>
             )}
 
-            {/* Status & Check-in Time read-only badge with hover/click address popover */}
             <div
               ref={checkInPopoverRef}
               className="relative min-w-0"
@@ -1441,7 +649,6 @@ export function DashboardPage({
               )}
             </div>
 
-            {/* Cut-Off Info */}
             <span
               title={`Jam kerja ${workSchedule.startTime}–${cutoffTime} ${timezoneLabel}`}
               className="inline-flex items-center gap-1 text-[11px] sm:text-[12px] text-[#4B5563] tabular-nums whitespace-nowrap lg:px-1 shrink-0"
@@ -1453,60 +660,24 @@ export function DashboardPage({
             </span>
           </div>
 
-          {/* Baris 2 Mobile / Right Desktop: Date Range Dropdown (+ Custom inputs) + Ajukan Cuti (Mobile: hanya di tab Ringkasan) + Primary Action */}
           <div className="flex flex-col lg:flex-row lg:flex-nowrap items-stretch lg:items-center gap-2 shrink-0">
-            <div className="flex items-center gap-2 lg:contents">
-              {/* Date Range Select */}
-              <div className="relative flex-1 min-w-0 lg:flex-initial lg:order-1">
-                <Calendar className="w-3.5 h-3.5 text-[#6B7280] pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <select
-                  aria-label="Rentang tanggal"
-                  value={datePreset}
-                  onChange={(e) => handleSelectPreset(e.target.value as DateRangePreset)}
-                  className="w-full lg:w-auto appearance-none h-[36px] lg:h-[32px] pl-8 pr-7 rounded-lg border border-[#D1D5DB] bg-white text-[12px] font-medium text-[#111827] focus:border-[#5B2C91] focus:outline-none cursor-pointer"
-                >
-                  <option value="7d">7 Hari Terakhir</option>
-                  <option value="14d">14 Hari Terakhir</option>
-                  <option value="30d">30 Hari Terakhir</option>
-                  <option value="mtd">Bulan Ini</option>
-                  <option value="custom">
-                    {datePreset === 'custom' ? `Custom ${compactRangeLabel}` : 'Custom Tanggal'}
-                  </option>
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-[#6B7280] pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
-              </div>
-
-              {/* Action Buttons: Ajukan Cuti (Mobile hanya di tab Ringkasan; tersembunyi di Desktop) + RM Primary CTA */}
-              <div
-                className={`${
-                  mobileTab === 'ringkasan'
-                    ? isSpv
-                      ? 'flex lg:hidden'
-                      : 'flex'
-                    : isSpv
-                    ? 'hidden'
-                    : 'hidden lg:flex'
-                } items-center gap-1.5 lg:gap-2 shrink-0 lg:order-3`}
+            <div className="relative w-full lg:w-auto lg:flex-initial lg:order-1">
+              <Calendar className="w-3.5 h-3.5 text-[#6B7280] pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <select
+                aria-label="Rentang tanggal"
+                value={datePreset}
+                onChange={(e) => handleSelectPreset(e.target.value as DateRangePreset)}
+                className="w-full lg:w-auto appearance-none h-[36px] lg:h-[32px] pl-8 pr-7 rounded-lg border border-[#D1D5DB] bg-white text-[12px] font-medium text-[#111827] focus:border-[#5B2C91] focus:outline-none cursor-pointer"
               >
-                <button
-                  type="button"
-                  onClick={() => onNavigate('my-leaves')}
-                  className="lg:hidden h-[36px] px-2.5 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[12px] font-semibold inline-flex items-center justify-center whitespace-nowrap transition-colors shrink-0"
-                >
-                  {workMode === 'Leave' ? 'Cuti · Aktif' : 'Ajukan Cuti'}
-                </button>
-
-                {!isSpv && (
-                  <button
-                    type="button"
-                    onClick={onNewLead}
-                    className="h-[36px] lg:h-[32px] px-3 lg:px-3.5 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5 shrink-0" />
-                    <span>New Own Lead</span>
-                  </button>
-                )}
-              </div>
+                <option value="7d">7 Hari Terakhir</option>
+                <option value="14d">14 Hari Terakhir</option>
+                <option value="30d">30 Hari Terakhir</option>
+                <option value="mtd">Bulan Ini</option>
+                <option value="custom">
+                  {datePreset === 'custom' ? `Custom ${compactRangeLabel}` : 'Custom Tanggal'}
+                </option>
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-[#6B7280] pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
             </div>
 
             {datePreset === 'custom' && (
@@ -1530,6 +701,37 @@ export function DashboardPage({
                 />
               </div>
             )}
+
+            <div
+              className={`${
+                mobileTab === 'ringkasan'
+                  ? isSpv
+                    ? 'grid grid-cols-1 lg:hidden'
+                    : 'grid grid-cols-2 lg:flex'
+                  : isSpv
+                  ? 'hidden'
+                  : 'hidden lg:flex'
+              } items-center gap-2 shrink-0 lg:order-3`}
+            >
+              <button
+                type="button"
+                onClick={() => onNavigate('my-leaves')}
+                className="lg:hidden w-full h-[36px] px-2.5 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[12px] font-semibold inline-flex items-center justify-center whitespace-nowrap transition-colors shrink-0"
+              >
+                {attendanceInfo.tone === 'cuti' ? 'Cuti · Aktif' : 'Ajukan Cuti'}
+              </button>
+
+              {!isSpv && (
+                <button
+                  type="button"
+                  onClick={onNewLead}
+                  className="w-full lg:w-auto h-[36px] lg:h-[32px] px-3 lg:px-3.5 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>New Own Lead</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -1561,14 +763,14 @@ export function DashboardPage({
         )}
       </div>
 
-      {/* 2. EMPAT KARTU ANGKA PENDEK: Call/RM/hari, Visit/RM/hari, Overdue / Kehadiran Tim, Closing */}
+      {/* 2. EMPAT KARTU ANGKA PENDEK */}
       <div
         ref={kpiTooltipRef}
         className={`grid-cols-2 lg:grid-cols-4 gap-2.5 lg:gap-3 ${
           mobileTab === 'ringkasan' ? 'grid' : 'hidden lg:grid'
         }`}
       >
-        {/* Card 1: Call / RM / hari (Mobile: seluruh kartu bisa diketuk untuk info; Desktop: tombol Info) */}
+        {/* Card 1: Call / RM / hari */}
         <div
           role={!isDesktopViewport ? 'button' : undefined}
           tabIndex={!isDesktopViewport ? 0 : undefined}
@@ -1631,10 +833,10 @@ export function DashboardPage({
             <div
               role="tooltip"
               onClick={(e) => e.stopPropagation()}
-              className="absolute left-0 lg:left-auto lg:right-3.5 top-full mt-1.5 z-30 w-[196px] max-w-[calc(100vw-24px)] rounded-lg bg-white border border-[#E5E7EB] shadow-lg p-2.5 text-[11.5px] text-[#374151] tabular-nums"
+              className="absolute left-0 lg:left-auto lg:right-3.5 top-full mt-1.5 z-30 w-[204px] max-w-[calc(100vw-24px)] rounded-lg bg-white border border-[#E5E7EB] shadow-lg p-2.5 text-[11.5px] text-[#374151] tabular-nums"
             >
               <div className="font-semibold text-[#111827]">
-                {activityKpis.totalCalls} Call · {activityKpis.activeDays} hr
+                {activityKpis.totalCalls} Call · {activityKpis.activeDays} hari kerja
               </div>
               <div className="text-[10.5px] text-[#6B7280] mt-0.5">
                 {compactRangeLabel}
@@ -1644,7 +846,7 @@ export function DashboardPage({
           )}
         </div>
 
-        {/* Card 2: Visit / RM / hari (Mobile: seluruh kartu bisa diketuk untuk info; Desktop: tombol Info) */}
+        {/* Card 2: Visit / RM / hari */}
         <div
           role={!isDesktopViewport ? 'button' : undefined}
           tabIndex={!isDesktopViewport ? 0 : undefined}
@@ -1707,10 +909,10 @@ export function DashboardPage({
             <div
               role="tooltip"
               onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 lg:right-3.5 top-full mt-1.5 z-30 w-[196px] max-w-[calc(100vw-24px)] rounded-lg bg-white border border-[#E5E7EB] shadow-lg p-2.5 text-[11.5px] text-[#374151] tabular-nums"
+              className="absolute right-0 lg:right-3.5 top-full mt-1.5 z-30 w-[204px] max-w-[calc(100vw-24px)] rounded-lg bg-white border border-[#E5E7EB] shadow-lg p-2.5 text-[11.5px] text-[#374151] tabular-nums"
             >
               <div className="font-semibold text-[#111827]">
-                {activityKpis.totalVisits} Visit · {activityKpis.activeDays} hr
+                {activityKpis.totalVisits} Visit · {activityKpis.activeDays} hari kerja
               </div>
               <div className="text-[10.5px] text-[#6B7280] mt-0.5">
                 {compactRangeLabel}
@@ -1735,15 +937,15 @@ export function DashboardPage({
                 {!loading && (
                   <span
                     className={`text-[10.5px] font-semibold tabular-nums leading-snug lg:truncate ${
-                      teamStats.notCheckedIn > 0 ? 'text-[#DC2626]' : 'text-[#6B7280]'
+                      teamStats.belumCheckIn > 0 ? 'text-[#DC2626]' : 'text-[#6B7280]'
                     }`}
                   >
-                    {teamStats.notCheckedIn} Belum Check-In
+                    {teamStats.belumCheckIn} Belum Check-In
                   </span>
                 )}
               </div>
               <div className="text-[10.5px] text-[#6B7280] tabular-nums leading-snug lg:truncate">
-                {teamStats.wfo} WFO · {teamStats.wfh} WFH · {teamStats.leave} Cuti
+                {teamStats.wfo} WFO · {teamStats.wfh} WFH · {teamStats.cuti} Cuti
               </div>
             </div>
           </div>
@@ -1752,7 +954,7 @@ export function DashboardPage({
             type="button"
             onClick={() => onNavigate('my-leads', { quickFilter: 'overdue' })}
             className={`rounded-xl px-3 lg:px-3.5 py-2.5 min-h-[78px] lg:max-h-[80px] flex flex-col justify-between text-left min-w-0 border transition-colors ${
-              leadStats.overdueCount > 0
+              pipelineDonut.overdueCount > 0
                 ? 'bg-[#FEF2F2] border-[#FECACA] hover:border-[#FCA5A5]'
                 : 'bg-white border-[#E5E7EB] hover:border-[#D1D5DB]'
             }`}
@@ -1760,14 +962,14 @@ export function DashboardPage({
             <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-2 gap-y-0.5 w-full">
               <span
                 className={`text-[11.5px] font-semibold leading-snug lg:truncate ${
-                  leadStats.overdueCount > 0 ? 'text-[#B91C1C]' : 'text-[#6B7280]'
+                  pipelineDonut.overdueCount > 0 ? 'text-[#B91C1C]' : 'text-[#6B7280]'
                 }`}
               >
                 Overdue
               </span>
               <span
                 className={`text-[10.5px] leading-snug lg:truncate ${
-                  leadStats.overdueCount > 0 ? 'text-[#DC2626]' : 'text-[#9CA3AF]'
+                  pipelineDonut.overdueCount > 0 ? 'text-[#DC2626]' : 'text-[#9CA3AF]'
                 }`}
               >
                 Aktif
@@ -1776,16 +978,16 @@ export function DashboardPage({
             <div className="flex flex-wrap lg:flex-nowrap items-baseline justify-between gap-x-2 gap-y-0.5 mt-1 w-full">
               <span
                 className={`text-[20px] lg:text-[22px] font-bold leading-none tabular-nums lg:truncate ${
-                  leadStats.overdueCount > 0 ? 'text-[#DC2626]' : 'text-[#111827]'
+                  pipelineDonut.overdueCount > 0 ? 'text-[#DC2626]' : 'text-[#111827]'
                 }`}
               >
                 {loading
                   ? '...'
-                  : `${leadStats.overdueCount} ${leadStats.overdueCount === 1 ? 'Lead' : 'Leads'}`}
+                  : `${pipelineDonut.overdueCount} ${pipelineDonut.overdueCount === 1 ? 'Lead' : 'Leads'}`}
               </span>
               <span
                 className={`text-[11px] leading-snug lg:truncate ${
-                  leadStats.overdueCount > 0 ? 'text-[#B91C1C]' : 'text-[#6B7280]'
+                  pipelineDonut.overdueCount > 0 ? 'text-[#B91C1C]' : 'text-[#6B7280]'
                 }`}
               >
                 Lewat tenggat
@@ -1807,25 +1009,24 @@ export function DashboardPage({
           <div className="flex flex-wrap lg:flex-nowrap items-baseline justify-between gap-x-2 gap-y-0.5 mt-1">
             <span
               className={`text-[19px] sm:text-[20px] lg:text-[22px] font-bold leading-tight lg:leading-none tabular-nums whitespace-nowrap lg:truncate ${
-                leadStats.rangeClosedWonAmount > 0 ? 'text-[#059669]' : 'text-[#111827]'
+                closingSummary.rangeClosedWonAmount > 0 ? 'text-[#059669]' : 'text-[#111827]'
               }`}
             >
-              {loading ? '...' : formatCompactIDR(leadStats.rangeClosedWonAmount)}
+              {loading ? '...' : formatCompactIDR(closingSummary.rangeClosedWonAmount)}
             </span>
             <span className="text-[11px] text-[#6B7280] tabular-nums shrink-0 whitespace-nowrap">
-              {leadStats.rangeClosedWonCount} Won
+              {closingSummary.rangeClosedWonCount} Won
             </span>
           </div>
         </div>
       </div>
 
-      {/* 3. BARIS TENGAH: Grafik Tren Call & Visit (Kiri 8 col, lebih lebar) + Status Pipeline Donut (Kanan 4 col) */}
+      {/* 3. BARIS TENGAH: Grafik Tren Call & Visit + Status Pipeline Donut */}
       <div
         className={`grid-cols-1 lg:grid-cols-12 gap-3 items-stretch ${
           mobileTab === 'grafik' ? 'grid' : 'hidden lg:grid'
         }`}
       >
-        {/* Chart 1: Tren Call & Visit (Grouped Bar per Hari, ~180px height) */}
         <div className="lg:col-span-8 bg-white border border-[#E5E7EB] rounded-xl p-3.5 flex flex-col min-w-0">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
             <div className="min-w-0">
@@ -1841,7 +1042,6 @@ export function DashboardPage({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {/* Series Filter: Semua | Call | Visit */}
               <div
                 className="inline-flex items-center rounded-lg bg-[#F3F4F6] p-0.5"
                 role="group"
@@ -1872,7 +1072,6 @@ export function DashboardPage({
                 })}
               </div>
 
-              {/* Sort Date Toggle (neutral secondary button) */}
               <button
                 type="button"
                 onClick={() => setDateSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
@@ -1885,7 +1084,6 @@ export function DashboardPage({
             </div>
           </div>
 
-          {/* Legend & Interactive Tooltip Strip (bars only; target labels sit directly on the dashed lines) */}
           <div className="min-h-[22px] mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#4B5563]">
               {(seriesFilter === 'all' || seriesFilter === 'call') && (
@@ -1915,7 +1113,6 @@ export function DashboardPage({
             )}
           </div>
 
-          {/* Chart Body (Fixed height; Mobile 1:1 proportional SVG >= 11px text, Desktop 680x180 unchanged) */}
           <div ref={trendChartBoxRef} className="w-full h-[196px] lg:h-[180px] flex items-center justify-center">
             {loading || rangeLoading ? (
               <span className="text-[12.5px] text-[#6B7280]">Memuat grafik tren...</span>
@@ -1983,7 +1180,6 @@ export function DashboardPage({
                     role="img"
                     aria-label="Grafik Tren Call dan Visit per Hari"
                   >
-                    {/* Horizontal gridlines + Y labels */}
                     {yTicks.map((t) => {
                       const y = yPos(t);
                       return (
@@ -2011,7 +1207,6 @@ export function DashboardPage({
                       );
                     })}
 
-                    {/* Dashed Target Call (multiplied by activeRmCount for team view) + direct end-of-line label */}
                     {showCall && (
                       <g pointerEvents="none">
                         <line
@@ -2038,7 +1233,6 @@ export function DashboardPage({
                       </g>
                     )}
 
-                    {/* Dashed Target Visit (multiplied by activeRmCount for team view) + direct end-of-line label */}
                     {showVisit && (
                       <g pointerEvents="none">
                         <line
@@ -2065,7 +1259,6 @@ export function DashboardPage({
                       </g>
                     )}
 
-                    {/* Grouped Bars per Day */}
                     {displayedTrend.map((d, idx) => {
                       const cx = padLeft + colW * idx + colW / 2;
                       const isHovered = hoveredDay === d.key;
@@ -2094,11 +1287,8 @@ export function DashboardPage({
                           onMouseLeave={() => setHoveredDay(null)}
                           onClick={() => setHoveredDay((prev) => (prev === d.key ? null : d.key))}
                         >
-                          <title>
-                            {`${d.fullDate} — Call: ${d.call}, Visit: ${d.visit}`}
-                          </title>
+                          <title>{`${d.fullDate} — Call: ${d.call}, Visit: ${d.visit}`}</title>
 
-                          {/* Hover Column Highlight */}
                           <rect
                             x={padLeft + colW * idx + 1}
                             y={padTop}
@@ -2108,7 +1298,6 @@ export function DashboardPage({
                             fill={isHovered ? '#F3F4F6' : 'transparent'}
                           />
 
-                          {/* Call Bar (#5B2C91) */}
                           {showCall && callVal > 0 && (
                             <>
                               <rect
@@ -2135,7 +1324,6 @@ export function DashboardPage({
                             </>
                           )}
 
-                          {/* Visit Bar (#C59B48) */}
                           {showVisit && visitVal > 0 && (
                             <>
                               <rect
@@ -2162,7 +1350,6 @@ export function DashboardPage({
                             </>
                           )}
 
-                          {/* Subtle baseline marker when both values are 0 */}
                           {callVal === 0 && visitVal === 0 && (
                             <rect
                               x={cx - Math.min(8, groupTotalW / 2)}
@@ -2174,7 +1361,6 @@ export function DashboardPage({
                             />
                           )}
 
-                          {/* X-axis label */}
                           {showXLabel && (
                             <text
                               x={cx}
@@ -2197,7 +1383,7 @@ export function DashboardPage({
           </div>
         </div>
 
-        {/* Chart 2: Status Pipeline (Donut — sembunyikan baris legend bernilai 0) */}
+        {/* Chart 2: Status Pipeline (Donut) */}
         <div className="lg:col-span-4 bg-white border border-[#E5E7EB] rounded-xl p-3.5 flex flex-col justify-between min-w-0">
           <div>
             <h2 className="text-[14px] font-bold text-[#111827] leading-snug">Status Pipeline</h2>
@@ -2207,7 +1393,6 @@ export function DashboardPage({
           </div>
 
           <div className="my-3 flex flex-row items-center gap-3.5">
-            {/* Compact Donut SVG */}
             <div className="relative w-[104px] h-[104px] shrink-0">
               <svg
                 viewBox="0 0 128 128"
@@ -2216,7 +1401,7 @@ export function DashboardPage({
                 aria-label="Donut Status Pipeline"
               >
                 <circle cx="64" cy="64" r="46" fill="none" stroke="#F3F4F6" strokeWidth="17" />
-                {leadStats.totalLeads > 0 &&
+                {pipelineDonut.totalLeads > 0 &&
                   donutSegments.map((seg) => {
                     if (seg.count === 0) return null;
                     const isFocused = hoveredSlice === seg.key;
@@ -2243,7 +1428,7 @@ export function DashboardPage({
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center px-2">
                 <span className="text-[20px] font-bold text-[#111827] leading-tight tabular-nums">
-                  {activeDonutSeg ? activeDonutSeg.count : leadStats.totalLeads}
+                  {activeDonutSeg ? activeDonutSeg.count : pipelineDonut.totalLeads}
                 </span>
                 <span className="text-[10px] text-[#6B7280] font-medium leading-tight">
                   {activeDonutSeg ? activeDonutSeg.shortLabel : 'Total Leads'}
@@ -2251,7 +1436,6 @@ export function DashboardPage({
               </div>
             </div>
 
-            {/* Legend (ONLY non-zero status rows) */}
             <div className="flex-1 min-w-0 space-y-1.5">
               {visibleDonutLegend.length === 0 ? (
                 <p className="text-[12px] text-[#6B7280]">Belum ada data leads.</p>
@@ -2290,7 +1474,6 @@ export function DashboardPage({
             </div>
           </div>
 
-          {/* Footer: Total Nilai Pipeline + Success Rate */}
           <div className="pt-2 border-t border-[#F3F4F6] space-y-1.5 text-[11.5px] text-[#6B7280] tabular-nums">
             <div className="flex items-center justify-between gap-2">
               {activeDonutSeg ? (
@@ -2304,7 +1487,7 @@ export function DashboardPage({
                 <>
                   <span>Total Nilai Pipeline</span>
                   <span className="font-bold text-[#111827] shrink-0">
-                    {formatCompactIDR(leadStats.totalPipelineAmount)}
+                    {formatCompactIDR(pipelineDonut.totalPipeline)}
                   </span>
                 </>
               )}
@@ -2313,7 +1496,7 @@ export function DashboardPage({
               <span className="leading-snug lg:truncate">
                 Success Rate{' '}
                 <span className="text-[10.5px] text-[#9CA3AF]">
-                  ({leadStats.closedWonCount} dari {leadStats.totalLeads} leads)
+                  ({pipelineDonut.closedWonCount} dari {pipelineDonut.totalLeads} leads)
                 </span>
               </span>
               <span
@@ -2328,13 +1511,13 @@ export function DashboardPage({
         </div>
       </div>
 
-      {/* 4. BARIS TERAKHIR: Prioritas Nasabah / Ringkasan Downline (Kiri 8 col) + Pipeline vs Closing per Produk (Kanan 4 col) */}
+      {/* 4. BARIS TERAKHIR: Prioritas Nasabah / Ringkasan Downline + Pipeline vs Closing per Produk */}
       <div
         className={`grid-cols-1 lg:grid-cols-12 gap-3 items-start ${
           mobileTab === 'ringkasan' || mobileTab === 'grafik' ? 'grid' : 'hidden lg:grid'
         }`}
       >
-        {/* Right Card: Pipeline vs Closing per Produk (100% synced with Donut Total Nilai Pipeline) */}
+        {/* Right Card: Top-6 Pipeline vs Closing per Produk */}
         <div
           className={`order-1 lg:order-2 lg:col-span-4 bg-white border border-[#E5E7EB] rounded-xl p-3.5 min-w-0 ${
             mobileTab === 'grafik' ? 'block' : 'hidden lg:block'
@@ -2383,7 +1566,9 @@ export function DashboardPage({
                       }`}
                     >
                       <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-2 gap-y-0.5 mb-1.5">
-                        <span className="text-[12px] font-semibold text-[#111827] leading-snug lg:truncate">{item.product}</span>
+                        <span className="text-[12px] font-semibold text-[#111827] leading-snug lg:truncate">
+                          {item.product}
+                        </span>
                         <span className="text-[11.5px] font-semibold text-[#111827] shrink-0 tabular-nums whitespace-nowrap">
                           Rp {formatJtNumber(item.closingJt)} Jt / {formatJtNumber(item.pipelineJt)} Jt{' '}
                           <span
@@ -2458,7 +1643,7 @@ export function DashboardPage({
                     <h2 className="text-[14px] font-bold text-[#111827] leading-snug lg:truncate">
                       Ringkasan Downline
                     </h2>
-                    {rangeLoading && members.length > 0 && (
+                    {rangeLoading && downlineMembers.length > 0 && (
                       <span className="text-[11px] text-[#6B7280]">Sinkron...</span>
                     )}
                   </div>
@@ -2485,7 +1670,7 @@ export function DashboardPage({
                 </button>
               </div>
 
-              {loading && members.length === 0 ? (
+              {loading && downlineMembers.length === 0 ? (
                 <div className="py-5 px-4 text-center text-[12.5px] text-[#6B7280]">
                   Memuat ringkasan tim...
                 </div>
@@ -2493,7 +1678,6 @@ export function DashboardPage({
                 <div className="divide-y divide-[#F3F4F6]">
                   {hqBranchHeads.map((b) => (
                     <div key={b.head.userId} className="px-3.5 py-2.5 hover:bg-[#FAFAFC] transition-colors">
-                      {/* Desktop Row */}
                       <div className="hidden lg:flex items-center justify-between gap-3">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
@@ -2509,7 +1693,6 @@ export function DashboardPage({
                           </div>
                         </div>
 
-                        {/* Sebaran Status RM */}
                         <div className="inline-flex flex-nowrap items-center gap-1.5 text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0">
                           <span className="px-2 py-0.5 rounded-full bg-[#FEE2E2] text-[#DC2626]">
                             M {b.redCount}
@@ -2546,7 +1729,6 @@ export function DashboardPage({
                         </button>
                       </div>
 
-                      {/* Mobile Card */}
                       <div className="lg:hidden space-y-2">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
@@ -2577,26 +1759,27 @@ export function DashboardPage({
                     </div>
                   ))}
                 </div>
-              ) : evaluatedDownline.length === 0 ? (
+              ) : downlineMembers.length === 0 ? (
                 <div className="py-5 px-4 text-center text-[12.5px] text-[#6B7280]">
                   Belum ada data direct downline.
                 </div>
               ) : (
                 <div className="divide-y divide-[#F3F4F6]">
-                  {evaluatedDownline.map((item) => {
-                    const m = item.member;
-                    const stStyle = TRAFFIC_LIGHT_STYLES[item.status];
-                    const callColors = getMetricColorClasses(item.status, item.callMet);
-                    const visitColors = getMetricColorClasses(item.status, item.visitMet);
+                  {downlineMembers.map((m) => {
+                    const status = (m.performanceStatus || 'RED') as TrafficLightStatus;
+                    const stStyle = TRAFFIC_LIGHT_STYLES[status];
+                    const callColors = getMetricColorClasses(status, Boolean(m.callMet));
+                    const visitColors = getMetricColorClasses(status, Boolean(m.visitMet));
+                    const statusLabel = m.statusLabel || (status === 'RED' ? 'Merah' : status === 'YELLOW' ? 'Kuning' : status === 'GREEN' ? 'Hijau' : 'Cuti');
+                    const attendanceDisplay = m.attendanceDisplay || m.attendanceToday;
 
                     return (
                       <div key={m.userId} className="px-3.5 py-2.5 hover:bg-[#FAFAFC] transition-colors">
-                        {/* Desktop Row */}
                         <div className="hidden lg:flex items-center justify-between gap-3">
                           <div className="min-w-0 flex-1">
                             <div className="text-[13px] font-bold text-[#111827] truncate">{m.name}</div>
                             <div className="text-[11.5px] text-[#6B7280] truncate">
-                              {item.onLeave ? 'Cuti' : item.attendanceDisplay}
+                              {m.onLeave ? 'Cuti' : attendanceDisplay}
                             </div>
                           </div>
 
@@ -2605,20 +1788,20 @@ export function DashboardPage({
                               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${stStyle.badgeClass}`}
                             >
                               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${stStyle.dotClass}`} />
-                              <span>{item.statusLabel}</span>
+                              <span>{statusLabel}</span>
                             </span>
 
                             <div className="text-[12px] font-semibold whitespace-nowrap tabular-nums min-w-[155px] text-right">
-                              {item.onLeave ? (
+                              {m.onLeave ? (
                                 <span className="text-[#4B5563] font-medium">Cuti Resmi</span>
                               ) : (
                                 <span className="inline-flex items-center gap-1.5">
                                   <span className={callColors.textClass}>
-                                    Call {formatAvgID(item.avgCall)}/{item.callTarget}
+                                    Call {formatDecimalID(m.avgCallPerDay)}/{activityKpis.callTarget}
                                   </span>
                                   <span className="text-[#9CA3AF]">·</span>
                                   <span className={visitColors.textClass}>
-                                    Visit {formatAvgID(item.avgVisit)}/{item.visitTarget}
+                                    Visit {formatDecimalID(m.avgVisitPerDay)}/{activityKpis.visitTarget}
                                   </span>
                                 </span>
                               )}
@@ -2635,34 +1818,33 @@ export function DashboardPage({
                           </div>
                         </div>
 
-                        {/* Mobile Row */}
                         <div className="lg:hidden space-y-2">
                           <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
                             <div className="min-w-0 flex-1">
                               <div className="text-[14px] font-bold text-[#111827] leading-snug break-words">{m.name}</div>
                               <div className="text-[12px] text-[#6B7280] leading-snug break-words">
-                                {item.onLeave ? 'Cuti' : item.attendanceDisplay}
+                                {m.onLeave ? 'Cuti' : attendanceDisplay}
                               </div>
                             </div>
                             <span
                               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 whitespace-nowrap ${stStyle.badgeClass}`}
                             >
                               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${stStyle.dotClass}`} />
-                              <span>{item.status === 'RED' ? 'Di bawah target' : item.statusLabel}</span>
+                              <span>{status === 'RED' ? 'Di bawah target' : statusLabel}</span>
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2">
                             <div className="text-[12.5px] font-semibold tabular-nums min-w-0">
-                              {item.onLeave ? (
+                              {m.onLeave ? (
                                 <span className="text-[#4B5563]">Cuti Resmi</span>
                               ) : (
                                 <span className="inline-flex flex-wrap items-center gap-1.5">
                                   <span className={callColors.textClass}>
-                                    Call {formatAvgID(item.avgCall)}/{item.callTarget}
+                                    Call {formatDecimalID(m.avgCallPerDay)}/{activityKpis.callTarget}
                                   </span>
                                   <span className="text-[#9CA3AF]">·</span>
                                   <span className={visitColors.textClass}>
-                                    Visit {formatAvgID(item.avgVisit)}/{item.visitTarget}
+                                    Visit {formatDecimalID(m.avgVisitPerDay)}/{activityKpis.visitTarget}
                                   </span>
                                 </span>
                               )}
@@ -2685,7 +1867,6 @@ export function DashboardPage({
             </>
           ) : (
             <>
-              {/* RM Priority Section */}
               <div className="px-3.5 py-2.5 border-b border-[#F3F4F6] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <h2 className="text-[14px] font-bold text-[#111827] leading-snug">
@@ -2757,7 +1938,6 @@ export function DashboardPage({
                 </div>
               ) : (
                 <>
-                  {/* Desktop Compact Table */}
                   <div className="hidden lg:block overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
@@ -2848,7 +2028,6 @@ export function DashboardPage({
                     </table>
                   </div>
 
-                  {/* Mobile Stacked Cards (412px) */}
                   <div className="lg:hidden divide-y divide-[#F3F4F6]">
                     {filteredCustomerGroups.slice(0, 6).map((g) => {
                       const isOverdue = g.priorityRank === 0;
@@ -2925,21 +2104,13 @@ export function DashboardPage({
         </div>
       </div>
 
-      {/* 5. PETA SEBARAN KUNJUNGAN RM (LEAFLET) — KHUSUS PIMPINAN (SPV / BM / HQ), di bawah 4 baris utama */}
+      {/* 5. PETA SEBARAN KUNJUNGAN RM (LEAFLET) — KHUSUS PIMPINAN */}
       {isSpv && (
         <div className={mobileTab === 'peta' ? 'block' : 'hidden lg:block'}>
           <VisitMapCard
-            visits={visitMapPoints}
-            onPhotoExpired={() => {
-              api.teamVisits({ startDate, endDate }).then(setApiVisits).catch(reportApiError);
-            }}
-            rmOptions={visitMapRmOptions}
-            branchOptions={visitMapBranchOptions}
-            isMultiBranch={isMultiBranchSupervisor}
             startDate={startDate}
             endDate={endDate}
             rangeLabel={mobileRangeLabel}
-            loading={loading || rangeLoading}
             onOpenLead={onOpenLead}
           />
         </div>

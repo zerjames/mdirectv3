@@ -1,23 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { MapPin, RefreshCw, ArrowRight } from 'lucide-react';
-import { api, User, WorkSchedule } from '../api';
+import { api, AttendanceRecord, User, WorkSchedule } from '../api';
 import {
-  CheckInMode,
-  DailyCheckInRecord,
   formatClockInTimeZone,
-  formatClockWithZone,
   formatEyebrowDateInTimeZone,
-  getDateKeyInTimeZone,
   resolveWorkSchedule,
-  sanitizeCheckInLocation,
-  saveDailyCheckIn,
-} from '../utils/checkInStorage';
+  sanitizeLocationDisplay,
+} from '../utils/displayFormat';
+
+type CheckInMode = 'WFO' | 'WFH' | 'CUTI' | 'Leave';
 
 interface MorningCheckInModalProps {
   user: User;
   workSchedule?: WorkSchedule;
   cutoffTime?: string;
-  onCheckedIn: (record: DailyCheckInRecord) => void;
+  onCheckedIn: (attendance: AttendanceRecord, locationName: string) => void;
   onProceedToLeave: () => void;
 }
 
@@ -106,7 +103,7 @@ export function MorningCheckInModal({
             const unique = parts.filter(
               (v, i, arr) => arr.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === i
             );
-            const clean = sanitizeCheckInLocation(
+            const clean = sanitizeLocationDisplay(
               unique.length > 0 ? unique.join(', ') : data.display_name,
               fallbackLabel
             );
@@ -144,7 +141,7 @@ export function MorningCheckInModal({
   const resolvedLocation =
     locState === 'loading'
       ? 'Mendeteksi lokasi check-in...'
-      : sanitizeCheckInLocation(locationName || fallbackLabel, fallbackLabel);
+      : sanitizeLocationDisplay(locationName || fallbackLabel, fallbackLabel);
 
   const activityTargetLabel = useMemo(() => {
     const actTarget = (user.targets || []).find((t) => /aktivitas|activity/i.test(t.name));
@@ -166,19 +163,8 @@ export function MorningCheckInModal({
     setSubmitting(true);
     try {
       const savedApi = await api.checkIn(selectedMode);
-      const checkedDate = savedApi.checkedInAt ? new Date(savedApi.checkedInAt) : new Date();
-      const record: DailyCheckInRecord = {
-        dateKey: savedApi.businessDate || getDateKeyInTimeZone(checkedDate, schedule.timezone),
-        mode: (savedApi.workModeCode as CheckInMode) || selectedMode,
-        checkedInAtWib: formatClockWithZone(checkedDate, schedule),
-        locationName: sanitizeCheckInLocation(locationName || fallbackLabel, fallbackLabel),
-        cutoffTime: schedule.cutoffTime,
-        startTime: schedule.startTime,
-        timezone: schedule.timezone,
-        timezoneLabel: schedule.timezoneLabel,
-      };
-      const cached = saveDailyCheckIn(user.userId, record);
-      onCheckedIn(cached);
+      const cleanLoc = sanitizeLocationDisplay(locationName || fallbackLabel, fallbackLabel);
+      onCheckedIn(savedApi, cleanLoc);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan check-in ke server.');
     } finally {

@@ -114,4 +114,17 @@ public class UserRepository {
         .groupBy(CONTENT_DELIVERIES.USER_ID)
         .fetchMap(CONTENT_DELIVERIES.USER_ID, count());
   }
+
+  public Map<UUID, Integer> activeLeadCounts(Collection<UUID> ids) {
+    if (ids.isEmpty()) return Map.of();
+    return dsl.select(LEADS.ASSIGNED_TO_USER_ID, count())
+        .from(LEADS)
+        .join(STATUSES)
+        .on(STATUSES.ID.eq(LEADS.CURRENT_STATUS_ID))
+        .join(STATUS_CLASSES)
+        .on(STATUS_CLASSES.ID.eq(STATUSES.STATUS_CLASS_ID))
+        .where(LEADS.ASSIGNED_TO_USER_ID.in(ids).and(STATUS_CLASSES.CODE.ne("CLOSED")))
+        .groupBy(LEADS.ASSIGNED_TO_USER_ID)
+        .fetchMap(LEADS.ASSIGNED_TO_USER_ID, count());
+  }
 }

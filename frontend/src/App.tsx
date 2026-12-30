@@ -1,6 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Plus } from 'lucide-react';
-import { api, formatIDR, getToken, setToken, User, WorkSchedule, reportApiError, SESSION_EXPIRED_EVENT } from './api';
+import {
+  api,
+  AttendanceRecord,
+  formatIDR,
+  getToken,
+  setToken,
+  User,
+  WorkSchedule,
+  reportApiError,
+  SESSION_EXPIRED_EVENT,
+} from './api';
 import { Layout, NavKey } from './components/Layout';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -12,17 +22,11 @@ import { MyLeavesPage } from './pages/MyLeavesPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { LeadsReportPage } from './pages/LeadsReportPage';
 import { MorningCheckInModal } from './components/MorningCheckInModal';
-import type { MyLeadsQuickFilter } from './utils/leadPriority';
 import {
-  CheckInMode,
-  DailyCheckInRecord,
   DEFAULT_WORK_SCHEDULE,
-  formatClockWithZone,
-  getDailyCheckIn,
-  getDateKeyInTimeZone,
+  MyLeadsQuickFilter,
   resolveWorkSchedule,
-  saveDailyCheckIn,
-} from './utils/checkInStorage';
+} from './utils/displayFormat';
 
 interface RouteState {
   page: NavKey;
@@ -316,7 +320,8 @@ export default function App() {
   );
   const [myLeadCount, setMyLeadCount] = useState<number>(0);
   const [myLeadsHeaderSummary, setMyLeadsHeaderSummary] = useState<string>('');
-  const [checkInRecord, setCheckInRecord] = useState<DailyCheckInRecord | null>(null);
+  const [todayAttendance, setTodayAttendance] = useState<AttendanceRecord | null>(null);
+  const [checkInLocationName, setCheckInLocationName] = useState<string>('');
   const [workSchedule, setWorkSchedule] = useState<WorkSchedule>(DEFAULT_WORK_SCHEDULE);
   const [checkInBypassedForLeave, setCheckInBypassedForLeave] = useState<boolean>(false);
 
@@ -333,7 +338,8 @@ export default function App() {
     setSelectedLeadId(null);
     setMyLeadsQuickFilter('all');
     setSelectedBranchHeadId('');
-    setCheckInRecord(null);
+    setTodayAttendance(null);
+    setCheckInLocationName('');
     setCheckInBypassedForLeave(false);
     setPage('dashboard');
     setReturnPage('dashboard');
@@ -379,66 +385,43 @@ export default function App() {
     }
   }, []);
 
+  const hydrateUserState = useCallback((u: User) => {
+    setUser(u);
+    setMyLeadCount(Number(u.activeLeadsBadgeCount ?? 0));
+    setWorkSchedule(resolveWorkSchedule(u, null));
+    if (u.todayAttendance?.checkedIn && u.todayAttendance.workModeCode) {
+      setTodayAttendance(u.todayAttendance);
+    } else if (u.attendanceToday) {
+      setTodayAttendance({
+        checkedIn: true,
+        businessDate: '',
+        workModeCode: u.attendanceToday,
+        checkedInAt: u.attendanceCheckedInAt || null,
+      });
+    } else {
+      setTodayAttendance(null);
+    }
+  }, []);
+
   const refreshMyLeadCount = useCallback(() => {
     api
-      .myLeads({ status: 'ACTIVE' })
-      .then((list) => setMyLeadCount(list.length))
+      .me()
+      .then((u) => hydrateUserState(u))
       .catch(reportApiError);
-  }, []);
+  }, [hydrateUserState]);
 
   const handleMyLeadsSummaryChange = useCallback((total: number, totalAmount: number) => {
     setMyLeadsHeaderSummary(`${total} leads · ${formatIDR(totalAmount)}`);
   }, []);
 
-  const syncAttendanceFromDb = useCallback(async (u: User, activeSchedule: WorkSchedule) => {
+  const syncAttendanceFromDb = useCallback(async () => {
     try {
-      const att = await api.todayAttendance();
-      const todayKey = att.businessDate || getDateKeyInTimeZone(new Date(), activeSchedule.timezone);
-      const cached = getDailyCheckIn(u.userId, todayKey);
-      if (att.checkedIn && att.workModeCode) {
-        const dt = att.checkedInAt ? new Date(att.checkedInAt) : new Date();
-        const mode = att.workModeCode as CheckInMode;
-        const rec = saveDailyCheckIn(u.userId, {
-          dateKey: todayKey,
-          mode,
-          checkedInAtWib: formatClockWithZone(dt, activeSchedule),
-          locationName:
-            cached?.locationName ||
-            (mode === 'CUTI'
-              ? 'Cuti Disetujui'
-              : mode === 'WFH'
-              ? 'Lokasi Kerja Jarak Jauh (Terverifikasi)'
-              : `${u.unitName || 'Kantor Cabang Bank Muamalat'} (Terverifikasi)`),
-          cutoffTime: activeSchedule.cutoffTime,
-          startTime: activeSchedule.startTime,
-          timezone: activeSchedule.timezone,
-          timezoneLabel: activeSchedule.timezoneLabel,
-        });
-        setCheckInRecord(rec);
-        setUser((prev) => (prev ? { ...prev, attendanceToday: mode } : prev));
-      } else {
-        setCheckInRecord(null);
-      }
+      const u = await api.me();
+      hydrateUserState(u);
     } catch (error) {
       reportApiError(error);
-      if (u.attendanceToday) {
-        const todayKey = getDateKeyInTimeZone(new Date(), activeSchedule.timezone);
-        const dt = u.attendanceCheckedInAt ? new Date(u.attendanceCheckedInAt) : new Date();
-        setCheckInRecord({
-          dateKey: todayKey,
-          mode: u.attendanceToday as CheckInMode,
-          checkedInAtWib: formatClockWithZone(dt, activeSchedule),
-          locationName: `${u.unitName || 'Kantor Cabang Bank Muamalat'} (Terverifikasi)`,
-          cutoffTime: activeSchedule.cutoffTime,
-          startTime: activeSchedule.startTime,
-          timezone: activeSchedule.timezone,
-          timezoneLabel: activeSchedule.timezoneLabel,
-        });
-      } else {
-        setCheckInRecord(null);
-      }
     }
-  }, []);
+  }, [hydrateUserState]);
 
   useEffect(() => {
     if (!getToken()) {
@@ -447,25 +430,15 @@ export default function App() {
     }
     api
       .me()
-      .then(async (u) => {
-        setUser(u);
+      .then((u) => {
+        hydrateUserState(u);
         setCheckInBypassedForLeave(false);
         const restored = guardRouteForUser(parseRouteFromLocation(readSavedRoute()), u);
         applyRoute(restored, 'replace');
-        refreshMyLeadCount();
-        let activeSchedule = resolveWorkSchedule(u, null);
-        try {
-          const m = await api.master();
-          activeSchedule = resolveWorkSchedule(u, m);
-        } catch (error) {
-          reportApiError(error);
-        }
-        setWorkSchedule(activeSchedule);
-        await syncAttendanceFromDb(u, activeSchedule);
       })
       .catch(reportApiError)
       .finally(() => setChecking(false));
-  }, [applyRoute, refreshMyLeadCount, syncAttendanceFromDb]);
+  }, [applyRoute, hydrateUserState]);
 
   useEffect(() => {
     if (!user) return;
@@ -488,8 +461,8 @@ export default function App() {
   if (!user) {
     return (
       <LoginPage
-        onSuccess={async (u) => {
-          setUser(u);
+        onSuccess={(u) => {
+          hydrateUserState(u);
           setCheckInBypassedForLeave(false);
           const nextRoute = guardRouteForUser(
             window.location.pathname && window.location.pathname !== '/'
@@ -505,16 +478,6 @@ export default function App() {
             u
           );
           applyRoute(nextRoute, 'replace');
-          refreshMyLeadCount();
-          let activeSchedule = resolveWorkSchedule(u, null);
-          try {
-            const m = await api.master();
-            activeSchedule = resolveWorkSchedule(u, m);
-          } catch (error) {
-            reportApiError(error);
-          }
-          setWorkSchedule(activeSchedule);
-          await syncAttendanceFromDb(u, activeSchedule);
         }}
       />
     );
@@ -712,10 +675,21 @@ export default function App() {
       {page === 'dashboard' && (
         <DashboardPage
           user={user}
-          checkInRecord={checkInRecord}
-          onCheckInUpdated={(rec) => {
-            setCheckInRecord(rec);
-            setUser((prev) => (prev ? { ...prev, attendanceToday: rec.mode } : prev));
+          todayAttendance={todayAttendance}
+          checkInLocationName={checkInLocationName}
+          onAttendanceUpdated={(att, loc) => {
+            setTodayAttendance(att);
+            if (loc) setCheckInLocationName(loc);
+            setUser((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    attendanceToday: att.workModeCode || prev.attendanceToday,
+                    attendanceCheckedInAt: att.checkedInAt || prev.attendanceCheckedInAt,
+                    todayAttendance: att,
+                  }
+                : prev
+            );
           }}
           onNewLead={() => {
             applyRoute({
@@ -877,7 +851,7 @@ export default function App() {
               selectedDownlineName: '',
             })
           }
-          onAttendanceRefresh={() => syncAttendanceFromDb(user, workSchedule)}
+          onAttendanceRefresh={() => syncAttendanceFromDb()}
         />
       )}
 
@@ -935,7 +909,7 @@ export default function App() {
         <ProfilePage
           user={user}
           workSchedule={workSchedule}
-          checkInRecord={checkInRecord}
+          todayAttendance={todayAttendance}
           onBackToDashboard={() =>
             applyRoute({
               page: 'dashboard',
@@ -990,13 +964,23 @@ export default function App() {
         />
       )}
 
-      {!checkInRecord && !checkInBypassedForLeave && page !== 'my-leaves' && page !== 'leave-requests' && (
+      {!todayAttendance?.checkedIn && !checkInBypassedForLeave && page !== 'my-leaves' && page !== 'leave-requests' && (
         <MorningCheckInModal
           user={user}
           workSchedule={workSchedule}
-          onCheckedIn={(rec) => {
-            setCheckInRecord(rec);
-            setUser((prev) => (prev ? { ...prev, attendanceToday: rec.mode } : prev));
+          onCheckedIn={(att, loc) => {
+            setTodayAttendance(att);
+            setCheckInLocationName(loc);
+            setUser((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    attendanceToday: att.workModeCode || prev.attendanceToday,
+                    attendanceCheckedInAt: att.checkedInAt || prev.attendanceCheckedInAt,
+                    todayAttendance: att,
+                  }
+                : prev
+            );
           }}
           onProceedToLeave={() => {
             setCheckInBypassedForLeave(true);

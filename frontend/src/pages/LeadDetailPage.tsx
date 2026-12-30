@@ -29,9 +29,6 @@ import {
   formatDateTimeID,
   formatIDR,
 } from '../api';
-import { isLeadOverdue } from '../utils/leadPriority';
-import { isClosedBySystemLead } from '../utils/leadOutcome';
-import { getWibDateKey } from '../utils/checkInStorage';
 
 const RAW_COORD_REGEX = /-?\d{1,2}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}/;
 
@@ -232,10 +229,9 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
     };
   }, [showReassignFeature]);
 
-  const todayKey = getWibDateKey(new Date());
   const isClosed = Boolean(lead && (lead.status || '').trim().toLowerCase() === 'closed');
-  const isSystemClosed = Boolean(lead && isClosedBySystemLead(lead));
-  const isOverdue = Boolean(lead && isLeadOverdue(lead, todayKey));
+  const isSystemClosed = Boolean(lead?.isClosedBySystem);
+  const isOverdue = Boolean(lead?.isOverdue);
   const isOverdueOrSystemClosed = isOverdue || isSystemClosed;
   const isLockedFollowUp = isClosed || isOverdueOrSystemClosed;
   const effectiveCanEdit = canEdit && !isLockedFollowUp;

@@ -1,13 +1,16 @@
 import { useMemo } from 'react';
 import { Lock } from 'lucide-react';
-import type { UplineNode, User, WorkSchedule } from '../api';
-import { DailyCheckInRecord, formatClockWithZone, resolveWorkSchedule } from '../utils/checkInStorage';
-import { CALL_TARGET_PER_DAY, VISIT_TARGET_PER_DAY, normalizeAttendanceInfo } from '../utils/salesPerformance';
+import type { AttendanceRecord, UplineNode, User, WorkSchedule } from '../api';
+import {
+  formatClockWithZone,
+  getAttendanceDisplayMeta,
+  resolveWorkSchedule,
+} from '../utils/displayFormat';
 
 interface ProfilePageProps {
   user: User;
   workSchedule?: WorkSchedule;
-  checkInRecord?: DailyCheckInRecord | null;
+  todayAttendance?: AttendanceRecord | null;
   onBackToDashboard: () => void;
   onNavigateLeaves: () => void;
   onLogout: () => void;
@@ -41,16 +44,14 @@ function formatRoleLabel(role: User['role']): string {
 function resolveCheckInClock(
   user: User,
   schedule: WorkSchedule,
-  checkInRecord?: DailyCheckInRecord | null
+  todayAttendance?: AttendanceRecord | null
 ): string | null {
-  if (user.attendanceCheckedInAt) {
-    const dt = new Date(user.attendanceCheckedInAt);
+  const iso = todayAttendance?.checkedInAt || user.todayAttendance?.checkedInAt || user.attendanceCheckedInAt;
+  if (iso) {
+    const dt = new Date(iso);
     if (!Number.isNaN(dt.getTime())) {
       return formatClockWithZone(dt, schedule);
     }
-  }
-  if (checkInRecord?.checkedInAtWib) {
-    return checkInRecord.checkedInAtWib;
   }
   return null;
 }
@@ -78,7 +79,7 @@ function getNodeTierLabel(node: UplineNode): string {
 export function ProfilePage({
   user,
   workSchedule,
-  checkInRecord,
+  todayAttendance,
   onNavigateLeaves,
 }: ProfilePageProps) {
   const schedule = useMemo(
@@ -89,13 +90,16 @@ export function ProfilePage({
   const roleLabel = useMemo(() => formatRoleLabel(user.role), [user.role]);
 
   const attendanceInfo = useMemo(() => {
-    const raw = checkInRecord?.mode || user.attendanceToday;
-    return normalizeAttendanceInfo(raw, false);
-  }, [checkInRecord?.mode, user.attendanceToday]);
+    const raw =
+      todayAttendance?.workModeCode ||
+      user.todayAttendance?.workModeCode ||
+      user.attendanceToday;
+    return getAttendanceDisplayMeta(raw);
+  }, [todayAttendance?.workModeCode, user.todayAttendance?.workModeCode, user.attendanceToday]);
 
   const checkInClock = useMemo(
-    () => resolveCheckInClock(user, schedule, checkInRecord),
-    [user, schedule, checkInRecord]
+    () => resolveCheckInClock(user, schedule, todayAttendance),
+    [user, schedule, todayAttendance]
   );
 
   // Build ordered upline chain (top -> direct upline). Falls back to direct upline fields if chain not populated.
@@ -272,7 +276,7 @@ export function ProfilePage({
               <div className="py-3 last:pb-0.5 flex items-baseline justify-between gap-4">
                 <dt className="text-[13px] text-[#6B7280] shrink-0">Target harian</dt>
                 <dd className="text-[13.5px] font-medium text-[#111827] text-right min-w-0 break-words tabular-nums">
-                  {CALL_TARGET_PER_DAY} Call · {VISIT_TARGET_PER_DAY} Visit / hari
+                  10 Call · 2 Visit / hari
                 </dd>
               </div>
             )}

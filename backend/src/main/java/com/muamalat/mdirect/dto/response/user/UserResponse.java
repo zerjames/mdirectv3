@@ -1,5 +1,6 @@
 package com.muamalat.mdirect.dto.response.user;
 
+import com.muamalat.mdirect.dto.response.attendance.AttendanceResponse;
 import com.muamalat.mdirect.dto.response.common.WorkScheduleResponse;
 import java.time.*;
 import java.util.*;
@@ -29,6 +30,8 @@ public record UserResponse(
     List<UplineNodeResponse> uplineChain,
     String attendanceToday,
     Instant attendanceCheckedInAt,
+    AttendanceResponse todayAttendance,
+    int activeLeadsBadgeCount,
     WorkScheduleResponse workSchedule,
     List<TargetResponse> targets,
     int unreadContentCount) {}

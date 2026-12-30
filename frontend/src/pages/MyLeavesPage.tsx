@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Calendar, CheckCircle2, Clock, Info, XCircle, CalendarCheck } from 'lucide-react';
 import { api, formatDateID, formatDateTimeID, LeaveRequest, MasterItem, User } from '../api';
-import { getWibDateKey } from '../utils/checkInStorage';
+import { getDateKeyInTimeZone } from '../utils/displayFormat';
 
 function calcLeaveDaysInclusive(startKey: string, endKey: string): number {
   if (!startKey || !endKey) return 1;
@@ -28,7 +28,7 @@ export function MyLeavesPage({
   onAttendanceRefresh,
 }: MyLeavesPageProps) {
   const isSpv = Boolean(user.canMonitorTeam || user.role === 'SPV' || user.role === 'HQ');
-  const todayWib = getWibDateKey();
+  const todayWib = getDateKeyInTimeZone(new Date(), user.workSchedule?.timezone || 'Asia/Jakarta');
 
   const [tab, setTab] = useState<'my' | 'approvals'>(isSpv && initialTab === 'approvals' ? 'approvals' : 'my');
   const [approvalFilter, setApprovalFilter] = useState<'pending' | 'processed'>('pending');

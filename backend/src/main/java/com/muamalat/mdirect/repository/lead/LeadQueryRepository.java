@@ -3,6 +3,7 @@ package com.muamalat.mdirect.repository.lead;
 import com.muamalat.mdirect.model.activity.ActivityView;
 import com.muamalat.mdirect.model.lead.*;
 import com.muamalat.mdirect.model.organization.AccessScope;
+import java.sql.Types;
 import java.time.*;
 import java.util.*;
 import org.springframework.jdbc.core.namedparam.*;
@@ -261,5 +262,41 @@ LEFT JOIN LATERAL (
         """,
         Map.of("id", id),
         LeadRows::comment);
+  }
+
+  public String leadsBoardJson(
+      UUID actor,
+      String scope,
+      UUID memberId,
+      String quickFilter,
+      String status,
+      String source,
+      String search,
+      String datePreset,
+      LocalDate startDate,
+      LocalDate endDate,
+      String groupBy,
+      String sort,
+      LocalDate today) {
+    var params =
+        new MapSqlParameterSource()
+            .addValue("actor", actor, Types.OTHER)
+            .addValue("scope", scope, Types.VARCHAR)
+            .addValue("memberId", memberId, Types.OTHER)
+            .addValue("quickFilter", quickFilter, Types.VARCHAR)
+            .addValue("status", status, Types.VARCHAR)
+            .addValue("source", source, Types.VARCHAR)
+            .addValue("search", search, Types.VARCHAR)
+            .addValue("datePreset", datePreset, Types.VARCHAR)
+            .addValue("startDate", startDate, Types.DATE)
+            .addValue("endDate", endDate, Types.DATE)
+            .addValue("groupBy", groupBy, Types.VARCHAR)
+            .addValue("sort", sort, Types.VARCHAR)
+            .addValue("today", today, Types.DATE);
+    return jdbc.queryForObject(
+        "SELECT fn_leads_board(:actor, :scope, :memberId, :quickFilter, :status, :source, :search,"
+            + " :datePreset, :startDate, :endDate, :groupBy, :sort, :today)::text",
+        params,
+        String.class);
   }
 }

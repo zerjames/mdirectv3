@@ -47,6 +47,8 @@ public class UserMapper {
             .toList(),
         p.attendanceToday(),
         p.attendanceCheckedInAt(),
+        p.todayAttendance(),
+        p.activeLeadsBadgeCount(),
         WorkScheduleResponse.of(
             a == null ? null : a.workStartTime(),
             a == null ? null : a.cutoffTime(),

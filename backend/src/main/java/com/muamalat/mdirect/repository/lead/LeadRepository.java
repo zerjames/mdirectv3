@@ -1,31 +1,26 @@
 package com.muamalat.mdirect.repository.lead;
 
 import static com.muamalat.mdirect.jooq.generated.Tables.*;
-import static org.jooq.impl.DSL.*;
 
 import com.muamalat.mdirect.model.lead.*;
+import com.muamalat.mdirect.repository.PgErrors;
+import java.math.BigDecimal;
+import java.sql.Types;
 import java.time.*;
 import java.util.*;
 import org.jooq.DSLContext;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.namedparam.*;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public class LeadRepository {
   private final DSLContext dsl;
+  private final NamedParameterJdbcTemplate jdbc;
 
-  public LeadRepository(DSLContext dsl) {
+  public LeadRepository(DSLContext dsl, NamedParameterJdbcTemplate jdbc) {
     this.dsl = dsl;
-  }
-
-  private LeadState state(org.jooq.Record r) {
-    return new LeadState(
-        r.get(LEADS.ID),
-        r.get(LEADS.ASSIGNED_TO_USER_ID),
-        r.get(LEADS.ORGANIZATION_UNIT_ID),
-        r.get(LEADS.CURRENT_STATUS_ID),
-        r.get(STATUS_CLASSES.CODE),
-        r.get(LEADS.DUE_DATE),
-        r.get(LEADS.EXPIRED_DATE));
+    this.jdbc = jdbc;
   }
 
   public Optional<LeadState> state(UUID id, boolean lock) {
@@ -51,83 +46,105 @@ public class LeadRepository {
         });
   }
 
-  public UUID create(NewLead l) {
-    return dsl.insertInto(LEADS)
-        .set(LEADS.CUSTOMER_ID, l.customerId())
-        .set(LEADS.SEGMENT_ID, l.segmentId())
-        .set(LEADS.PRODUCT_ID, l.productId())
-        .set(LEADS.ORGANIZATION_UNIT_ID, l.unitId())
-        .set(LEADS.LEAD_TYPE_ID, l.typeId())
-        .set(LEADS.CREATED_BY, l.ownerId())
-        .set(LEADS.ASSIGNED_TO_USER_ID, l.ownerId())
-        .set(LEADS.CURRENT_STATUS_ID, l.statusId())
-        .set(LEADS.AMOUNT, l.amount())
-        .set(LEADS.CURRENCY_CODE, l.currencyCode())
-        .set(LEADS.EXPIRED_DATE, l.expiredDate())
-        .set(LEADS.DUE_DATE, l.dueDate())
-        .set(LEADS.REMARKS, l.remarks())
-        .returning(LEADS.ID)
-        .fetchOne()
-        .get(LEADS.ID);
+  public UUID createOwnLead(
+      UUID actor,
+      String referenceNo,
+      String clientName,
+      String customerCategoryKey,
+      String segmentKey,
+      String productKey,
+      String leadTypeKey,
+      String currencyCode,
+      BigDecimal amount,
+      String remarks,
+      LocalDate today,
+      Instant now) {
+    var params =
+        new MapSqlParameterSource()
+            .addValue("actor", actor, Types.OTHER)
+            .addValue("referenceNo", referenceNo, Types.VARCHAR)
+            .addValue("clientName", clientName, Types.VARCHAR)
+            .addValue("categoryKey", customerCategoryKey, Types.VARCHAR)
+            .addValue("segmentKey", segmentKey, Types.VARCHAR)
+            .addValue("productKey", productKey, Types.VARCHAR)
+            .addValue("leadTypeKey", leadTypeKey, Types.VARCHAR)
+            .addValue("currencyCode", currencyCode, Types.VARCHAR)
+            .addValue("amount", amount == null ? BigDecimal.ZERO : amount, Types.NUMERIC)
+            .addValue("remarks", remarks, Types.VARCHAR)
+            .addValue("today", today, Types.DATE)
+            .addValue("now", now.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE);
+    try {
+      String id =
+          jdbc.queryForObject(
+              "SELECT fn_create_own_lead(:actor, :referenceNo, :clientName, :categoryKey,"
+                  + " :segmentKey, :productKey, :leadTypeKey, :currencyCode, :amount, :remarks,"
+                  + " :today, :now)::text",
+              params,
+              String.class);
+      return UUID.fromString(id);
+    } catch (DataAccessException e) {
+      throw PgErrors.translate(e);
+    }
   }
 
-  public UUID event(NewLeadEvent e) {
-    return dsl.insertInto(LEAD_EVENTS)
-        .set(LEAD_EVENTS.LEAD_ID, e.leadId())
-        .set(LEAD_EVENTS.EVENT_TYPE_ID, e.typeId())
-        .set(LEAD_EVENTS.ACTOR_USER_ID, e.actorId())
-        .set(LEAD_EVENTS.PREVIOUS_OWNER_ID, e.previousOwnerId())
-        .set(LEAD_EVENTS.NEW_OWNER_ID, e.newOwnerId())
-        .set(LEAD_EVENTS.PREVIOUS_STATUS_ID, e.previousStatusId())
-        .set(LEAD_EVENTS.NEW_STATUS_ID, e.newStatusId())
-        .set(LEAD_EVENTS.OCCURRED_AT, e.occurredAt().atOffset(ZoneOffset.UTC))
-        .set(LEAD_EVENTS.REMARKS, e.remarks())
-        .returning(LEAD_EVENTS.ID)
-        .fetchOne()
-        .get(LEAD_EVENTS.ID);
+  public String reassignLeadJson(
+      UUID actor, UUID leadId, String targetUserKey, String reason, Instant now) {
+    var params =
+        new MapSqlParameterSource()
+            .addValue("actor", actor, Types.OTHER)
+            .addValue("leadId", leadId, Types.OTHER)
+            .addValue("targetKey", targetUserKey, Types.VARCHAR)
+            .addValue("reason", reason, Types.VARCHAR)
+            .addValue("now", now.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE);
+    try {
+      return jdbc.queryForObject(
+          "SELECT fn_reassign_lead(:actor, :leadId, :targetKey, :reason, :now)::text",
+          params,
+          String.class);
+    } catch (DataAccessException e) {
+      throw PgErrors.translate(e);
+    }
   }
 
-  public void reassign(UUID id, UUID owner, UUID unit) {
-    dsl.update(LEADS)
-        .set(LEADS.ASSIGNED_TO_USER_ID, owner)
-        .set(LEADS.ORGANIZATION_UNIT_ID, unit)
-        .where(LEADS.ID.eq(id))
-        .execute();
+  public String reassignLeadsBulkJson(
+      UUID actor,
+      String sourceUserKey,
+      String targetUserKey,
+      String reason,
+      LocalDate today,
+      Instant now) {
+    var params =
+        new MapSqlParameterSource()
+            .addValue("actor", actor, Types.OTHER)
+            .addValue("sourceKey", sourceUserKey, Types.VARCHAR)
+            .addValue("targetKey", targetUserKey, Types.VARCHAR)
+            .addValue("reason", reason, Types.VARCHAR)
+            .addValue("today", today, Types.DATE)
+            .addValue("now", now.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE);
+    try {
+      return jdbc.queryForObject(
+          "SELECT fn_reassign_leads_bulk(:actor, :sourceKey, :targetKey, :reason, :today, :now)::text",
+          params,
+          String.class);
+    } catch (DataAccessException e) {
+      throw PgErrors.translate(e);
+    }
   }
 
-  public List<LeadState> activeByOwnerForUpdate(UUID ownerId) {
-    return dsl.select(
-            LEADS.ID,
-            LEADS.ASSIGNED_TO_USER_ID,
-            LEADS.ORGANIZATION_UNIT_ID,
-            LEADS.CURRENT_STATUS_ID,
-            LEADS.DUE_DATE,
-            LEADS.EXPIRED_DATE,
-            STATUS_CLASSES.CODE)
-        .from(LEADS)
-        .join(STATUSES)
-        .on(STATUSES.ID.eq(LEADS.CURRENT_STATUS_ID))
-        .join(STATUS_CLASSES)
-        .on(STATUS_CLASSES.ID.eq(STATUSES.STATUS_CLASS_ID))
-        .where(
-            LEADS
-                .ASSIGNED_TO_USER_ID
-                .eq(ownerId)
-                .and(STATUS_CLASSES.CODE.in("OPEN", "PENDING")))
-        .orderBy(LEADS.ID)
-        .forUpdate()
-        .of(LEADS)
-        .fetch(this::state);
-  }
-
-  public void updateStatus(
-      UUID id, UUID status, String statusClass, LocalDate nextDate, Instant now) {
-    dsl.update(LEADS)
-        .set(LEADS.CURRENT_STATUS_ID, status)
-        .set(LEADS.DUE_DATE, coalesce(val(nextDate, LocalDate.class), LEADS.DUE_DATE))
-        .set(LEADS.CLOSED_AT, "CLOSED".equals(statusClass) ? now.atOffset(ZoneOffset.UTC) : null)
-        .where(LEADS.ID.eq(id))
-        .execute();
+  public int closeExpiredLeads(LocalDate today, Instant now, int limit) {
+    var params =
+        new MapSqlParameterSource()
+            .addValue("today", today, Types.DATE)
+            .addValue("now", now.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE)
+            .addValue("limit", limit, Types.INTEGER);
+    try {
+      Integer count =
+          jdbc.queryForObject(
+              "SELECT fn_close_expired_leads(:today, :now, :limit)", params, Integer.class);
+      return count == null ? 0 : count;
+    } catch (DataAccessException e) {
+      throw PgErrors.translate(e);
+    }
   }
 
   public UUID comment(UUID lead, UUID author, String text) {
@@ -138,32 +155,5 @@ public class LeadRepository {
         .returning(LEAD_COMMENTS.ID)
         .fetchOne()
         .get(LEAD_COMMENTS.ID);
-  }
-
-  public List<LeadState> expiredForUpdate(LocalDate today) {
-    return dsl.select(
-            LEADS.ID,
-            LEADS.ASSIGNED_TO_USER_ID,
-            LEADS.ORGANIZATION_UNIT_ID,
-            LEADS.CURRENT_STATUS_ID,
-            LEADS.DUE_DATE,
-            LEADS.EXPIRED_DATE,
-            STATUS_CLASSES.CODE)
-        .from(LEADS)
-        .join(STATUSES)
-        .on(STATUSES.ID.eq(LEADS.CURRENT_STATUS_ID))
-        .join(STATUS_CLASSES)
-        .on(STATUS_CLASSES.ID.eq(STATUSES.STATUS_CLASS_ID))
-        .where(
-            STATUS_CLASSES
-                .CODE
-                .ne("CLOSED")
-                .and(LEADS.DUE_DATE.lt(today).or(LEADS.EXPIRED_DATE.lt(today))))
-        .orderBy(LEADS.ID)
-        .limit(500)
-        .forUpdate()
-        .of(LEADS)
-        .skipLocked()
-        .fetch(this::state);
   }
 }

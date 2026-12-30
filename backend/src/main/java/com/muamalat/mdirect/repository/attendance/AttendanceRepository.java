@@ -4,17 +4,23 @@ import static com.muamalat.mdirect.jooq.generated.Tables.*;
 import static org.jooq.impl.DSL.upper;
 
 import com.muamalat.mdirect.model.attendance.*;
+import com.muamalat.mdirect.repository.PgErrors;
+import java.sql.Types;
 import java.time.*;
 import java.util.*;
 import org.jooq.DSLContext;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.namedparam.*;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public class AttendanceRepository {
   private final DSLContext dsl;
+  private final NamedParameterJdbcTemplate jdbc;
 
-  public AttendanceRepository(DSLContext dsl) {
+  public AttendanceRepository(DSLContext dsl, NamedParameterJdbcTemplate jdbc) {
     this.dsl = dsl;
+    this.jdbc = jdbc;
   }
 
   public Map<UUID, AttendanceView> today(Collection<UUID> users, LocalDate date) {
@@ -98,5 +104,19 @@ public class AttendanceRepository {
                         .and(upper(WORK_MODES.CODE).in("CUTI", "LEAVE"))));
     if (cutiAttendance) return true;
     return approvedLeave(user, date).isPresent();
+  }
+
+  public String checkInViaDb(UUID actor, String workMode, LocalDate today) {
+    var params =
+        new MapSqlParameterSource()
+            .addValue("actor", actor, Types.OTHER)
+            .addValue("workMode", workMode, Types.VARCHAR)
+            .addValue("today", today, Types.DATE);
+    try {
+      return jdbc.queryForObject(
+          "SELECT fn_checkin_attendance(:actor, :workMode, :today)::text", params, String.class);
+    } catch (DataAccessException e) {
+      throw PgErrors.translate(e);
+    }
   }
 }

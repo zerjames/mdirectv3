@@ -22,6 +22,18 @@ export interface WorkSchedule {
   timezoneLabel: string;
 }
 
+export interface AttendanceRecord {
+  checkedIn: boolean;
+  attendanceId?: string | null;
+  businessDate: string;
+  workModeId?: string | null;
+  workModeCode?: string | null;
+  workModeName?: string | null;
+  leaveRequestId?: string | null;
+  checkedInAt?: string | null;
+  updatedAt?: string | null;
+}
+
 export interface User {
   userId: string;
   username: string;
@@ -47,6 +59,8 @@ export interface User {
   uplineChain?: UplineNode[];
   attendanceToday?: string | null;
   attendanceCheckedInAt?: string | null;
+  todayAttendance?: AttendanceRecord | null;
+  activeLeadsBadgeCount?: number;
   workSchedule?: WorkSchedule;
   targets?: UserTarget[];
   unreadContentCount?: number;
@@ -77,6 +91,9 @@ export interface Lead {
   statusClassCode?: 'OPEN' | 'PENDING' | 'CLOSED' | string;
   statusCode?: string;
   statusName?: string;
+  outcomeType?: 'won' | 'lost' | 'system' | 'neutral' | string;
+  outcomeLabel?: string | null;
+  isClosedWon?: boolean;
   dueDate: string;
   expiredDate?: string | null;
   closedAt?: string | null;
@@ -94,7 +111,68 @@ export interface Lead {
   closedResult?: string | null;
   createdAt: string;
   isOverdue?: boolean;
+  overdueDays?: number;
   isClosedBySystem?: boolean;
+  isPriorityCustomer?: boolean;
+  stage?: 'Open' | 'Pending' | 'Closed';
+  closedDateKey?: string;
+  closedDateLabel?: string;
+  groupLabel?: string | null;
+}
+
+export interface LeadBoardGroup {
+  key: string;
+  dateKey?: string;
+  label: string;
+  count: number;
+  items: Lead[];
+}
+
+export interface LeadBoardColumn {
+  stage: 'Open' | 'Pending' | 'Closed';
+  count: number;
+  subtotalAmount: number;
+  items: Lead[];
+  groups: LeadBoardGroup[];
+}
+
+export interface LeadBoardStaff {
+  userId: string;
+  username?: string;
+  salesAccount: string;
+  nik: string;
+  name: string;
+  position: string;
+  role: 'RM' | 'SPV' | 'HQ';
+  unitId?: string | null;
+  unitCode?: string | null;
+  unitName: string;
+  region?: string | null;
+  attendanceToday?: string | null;
+  onLeave?: boolean;
+}
+
+export interface LeadBoardResponse {
+  columns: {
+    Open: LeadBoardColumn;
+    Pending: LeadBoardColumn;
+    Closed: LeadBoardColumn;
+  };
+  quickFilterCounts: {
+    all: number;
+    followUp: number;
+    overdue: number;
+    priority: number;
+  };
+  summary: {
+    total: number;
+    totalAmount: number;
+    overdueCount: number;
+    activeOpenPendingCount: number;
+    isPastArchiveDateFilter: boolean;
+  };
+  availableSources: string[];
+  staff?: LeadBoardStaff | null;
 }
 
 export interface LeadActivity {
@@ -182,12 +260,14 @@ export interface TeamMember {
   region?: string | null;
   mktCodes: string;
   attendanceToday: string;
+  attendanceDisplay?: string;
+  attendanceTone?: 'wfo' | 'wfh' | 'cuti' | 'missing';
   actionedCount: number;
-  totalLeads?: number;
-  activeLeads?: number;
-  closedTotal?: number;
-  closedWon?: number;
-  closedLost?: number;
+  totalLeads: number;
+  activeLeads: number;
+  closedTotal: number;
+  closedWon: number;
+  closedLost: number;
   activeCount: number;
   closedCount: number;
   closedWonCount?: number;
@@ -197,20 +277,71 @@ export interface TeamMember {
   rangeDays?: number;
   cutiDays?: number;
   activeWorkDays?: number;
-  avgCallPerDay?: number;
-  avgVisitPerDay?: number;
-  onLeave?: boolean;
-  performanceStatus?: 'RED' | 'YELLOW' | 'GREEN' | 'CUTI' | string;
+  avgCallPerDay: number;
+  avgVisitPerDay: number;
+  callMet?: boolean;
+  visitMet?: boolean;
+  onLeave: boolean;
+  performanceStatus: 'RED' | 'YELLOW' | 'GREEN' | 'CUTI';
+  statusLabel?: 'Merah' | 'Kuning' | 'Hijau' | 'Cuti';
+  sublabel?: string;
+}
+
+export interface BranchHeadSummary {
+  head: {
+    userId: string;
+    username?: string;
+    salesAccount: string;
+    nik: string;
+    name: string;
+    position: string;
+    role: string;
+    unitId?: string | null;
+    unitCode?: string | null;
+    unitName?: string;
+    region?: string | null;
+    mktCodes?: string;
+    attendanceToday?: string;
+    attendanceDisplay?: string;
+    attendanceTone?: 'wfo' | 'wfh' | 'cuti' | 'missing';
+    onLeave?: boolean;
+  };
+  unitKey: string;
+  unitName: string;
+  attendanceDisplay: string;
+  attendanceTone: 'wfo' | 'wfh' | 'cuti' | 'missing';
+  rmCount: number;
+  redCount: number;
+  yellowCount: number;
+  greenCount: number;
+  cutiCount: number;
+  totalLeads: number;
+  totalActiveLeads: number;
+  totalClosedTotal: number;
+  totalClosedWon: number;
+  totalClosedLost: number;
 }
 
 export interface MonitoringTeamResponse {
   supervisor: User;
   members: TeamMember[];
-  startDate?: string;
-  endDate?: string;
-  rangeDays?: number;
-  callTargetPerDay?: number;
-  visitTargetPerDay?: number;
+  branchHeads?: BranchHeadSummary[];
+  activeBranchHead?: BranchHeadSummary | null;
+  branchOptions?: { id: string; label: string }[];
+  isHqDrillDown?: boolean;
+  statusCounts?: {
+    ALL: number;
+    RED: number;
+    YELLOW: number;
+    GREEN: number;
+    CUTI: number;
+  };
+  startDate: string;
+  endDate: string;
+  rangeDays: number;
+  workingDays?: number;
+  callTargetPerDay: number;
+  visitTargetPerDay: number;
 }
 
 export interface AssignableRm {
@@ -266,17 +397,6 @@ export interface MasterData {
   settings: Record<string, string>;
 }
 
-export interface AttendanceRecord {
-  checkedIn: boolean;
-  attendanceId?: string | null;
-  businessDate: string;
-  workModeId?: string | null;
-  workModeCode?: string | null;
-  workModeName?: string | null;
-  leaveRequestId?: string | null;
-  checkedInAt?: string | null;
-}
-
 export interface LeaveRequest {
   leaveRequestId: string;
   applicantUserId: string;
@@ -303,18 +423,59 @@ export interface LeaveRequest {
   canApprove?: boolean;
 }
 
+export interface DashboardDonutSegment {
+  key: string;
+  label: string;
+  shortLabel: string;
+  color: string;
+  count: number;
+  amount: number;
+  pct: number;
+}
+
+export interface DashboardProductStat {
+  product: string;
+  pipeline: number;
+  closing: number;
+  pipelineJt: number;
+  closingJt: number;
+  leadCount: number;
+  wonLeadCount: number;
+}
+
+export interface DashboardPriorityCustomer {
+  groupKey: string;
+  clientName: string;
+  referenceNo: string;
+  segment: string;
+  customerCategory: string;
+  products: string[];
+  totalAmount: number;
+  priorityRank: 0 | 1 | 2;
+  compositeRank: number;
+  isMuamalatPrioritas: boolean;
+  overdueDays: number;
+  dueDate: string;
+  visitLocation: string | null;
+  primaryLeadId: string;
+  leadCount: number;
+}
+
 export interface DashboardSummary {
-  startDate?: string;
-  endDate?: string;
-  rangeDays?: number;
-  activeDays?: number;
-  activeRmCount?: number;
-  totalCalls?: number;
-  totalVisits?: number;
-  avgCallPerDay?: number;
-  avgVisitPerDay?: number;
-  callTargetPerDay?: number;
-  visitTargetPerDay?: number;
+  startDate: string;
+  endDate: string;
+  rangeDays: number;
+  workingDays: number;
+  activeDays: number;
+  activeRmCount: number;
+  totalCalls: number;
+  totalVisits: number;
+  avgCallPerDay: number;
+  avgVisitPerDay: number;
+  callTargetPerDay: number;
+  visitTargetPerDay: number;
+  chartCallTarget: number;
+  chartVisitTarget: number;
   dailySummary: {
     leadsCreated: number;
     followUpActivities: number;
@@ -325,7 +486,52 @@ export interface DashboardSummary {
     visit: number;
     call: number;
     total: number;
+    isToday?: boolean;
+    isWeekend?: boolean;
+    nonCutiRmCount?: number;
+    callTargetLine?: number;
+    visitTargetLine?: number;
   }[];
+  teamAttendance: {
+    wfo: number;
+    wfh: number;
+    cuti: number;
+    belumCheckIn: number;
+    present: number;
+    totalMembers: number;
+  };
+  closingSummary: {
+    closedWonCount: number;
+    closedWonAmount: number;
+    rangeClosedWonCount: number;
+    rangeClosedWonAmount: number;
+  };
+  pipelineDonut: {
+    totalLeads: number;
+    activeCount: number;
+    closedCount: number;
+    closedWonCount: number;
+    closedLostCount: number;
+    closedBySystemCount: number;
+    overdueCount: number;
+    pendingCount: number;
+    openCount: number;
+    activePipelineAmount: number;
+    closedWonAmount: number;
+    totalPipeline: number;
+    successRate: number;
+    segments: DashboardDonutSegment[];
+  };
+  productPipeline: DashboardProductStat[];
+  priorityCustomers: DashboardPriorityCustomer[];
+  priorityFilterCounts: {
+    all: number;
+    priority: number;
+    due: number;
+  };
+  isHqBranchView: boolean;
+  hqBranchHeads: BranchHeadSummary[];
+  downlineSummary: TeamMember[];
   targets: UserTarget[];
   unreadContentCount: number;
 }
@@ -347,6 +553,8 @@ export interface VisitMapApiItem {
   statusCode?: string | null;
   statusName?: string | null;
   closedResult?: string | null;
+  outcome: 'pending' | 'closed_won' | 'closed_lost';
+  outcomeLabel: string;
   amount: number;
   activityType: string;
   activityResult: string;
@@ -356,6 +564,48 @@ export interface VisitMapApiItem {
   visitedAt: string;
   photoPath?: string | null;
   photoName?: string | null;
+}
+
+export interface VisitMapBranchOption {
+  branchId: string;
+  branchName: string;
+  bmName?: string | null;
+  region?: string | null;
+}
+
+export interface VisitMapRmOption {
+  nik: string;
+  name: string;
+  branchId?: string | null;
+  branchName?: string | null;
+}
+
+export interface VisitMapBranchCluster {
+  branchId: string;
+  branchName: string;
+  bmName?: string | null;
+  region?: string | null;
+  pendingCount: number;
+  closedWonCount: number;
+  closedLostCount: number;
+  totalCount: number;
+  totalAmount: number;
+  centerLat: number;
+  centerLng: number;
+}
+
+export interface VisitMapResponse {
+  points: VisitMapApiItem[];
+  statusCounts: {
+    all: number;
+    pending: number;
+    closedWon: number;
+    closedLost: number;
+  };
+  branchOptions: VisitMapBranchOption[];
+  rmOptions: VisitMapRmOption[];
+  branchClusters: VisitMapBranchCluster[];
+  isMultiBranch: boolean;
 }
 
 export interface ReportPreviewItem {
@@ -407,7 +657,12 @@ export class ApiError extends Error {
   }
 }
 
+export function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError';
+}
+
 export function reportApiError(error: unknown) {
+  if (isAbortError(error)) return;
   if (error instanceof ApiError && error.status === 401) return;
   window.alert(error instanceof Error ? error.message : 'Tidak dapat memuat data dari server.');
 }
@@ -422,7 +677,8 @@ async function request(path: string, options: RequestInit = {}): Promise<Respons
   let res: Response;
   try {
     res = await fetch(path, { ...options, headers });
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
     throw new ApiError(0, 'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.');
   }
   if (!res.ok) {
@@ -486,12 +742,43 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ decision }),
     }),
-  dashboardSummary: (params?: { startDate?: string; endDate?: string }) => {
+  dashboardSummary: (params?: { startDate?: string; endDate?: string }, opts?: { signal?: AbortSignal }) => {
     const q = new URLSearchParams();
     if (params?.startDate) q.set('startDate', params.startDate);
     if (params?.endDate) q.set('endDate', params.endDate);
     const qs = q.toString();
-    return req<DashboardSummary>(`/api/v1/dashboard/summary${qs ? `?${qs}` : ''}`);
+    return req<DashboardSummary>(`/api/v1/dashboard/summary${qs ? `?${qs}` : ''}`, { signal: opts?.signal });
+  },
+  leadsBoard: (
+    params?: {
+      scope?: 'my' | 'downline' | 'team';
+      memberId?: string;
+      quickFilter?: string;
+      status?: string;
+      source?: string;
+      search?: string;
+      datePreset?: string;
+      startDate?: string;
+      endDate?: string;
+      groupBy?: string;
+      sort?: string;
+    },
+    opts?: { signal?: AbortSignal }
+  ) => {
+    const q = new URLSearchParams();
+    if (params?.scope) q.set('scope', params.scope);
+    if (params?.memberId) q.set('memberId', params.memberId);
+    if (params?.quickFilter) q.set('quickFilter', params.quickFilter);
+    if (params?.status) q.set('status', params.status);
+    if (params?.source) q.set('source', params.source);
+    if (params?.search) q.set('search', params.search);
+    if (params?.datePreset) q.set('datePreset', params.datePreset);
+    if (params?.startDate) q.set('startDate', params.startDate);
+    if (params?.endDate) q.set('endDate', params.endDate);
+    if (params?.groupBy) q.set('groupBy', params.groupBy);
+    if (params?.sort) q.set('sort', params.sort);
+    const qs = q.toString();
+    return req<LeadBoardResponse>(`/api/v1/leads/board${qs ? `?${qs}` : ''}`, { signal: opts?.signal });
   },
   myLeads: (params?: { status?: string; ref?: string; client?: string; scope?: 'my' | 'team' }) => {
     const q = new URLSearchParams();
@@ -551,12 +838,26 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ commentText }),
     }),
-  monitoringTeam: (params?: { startDate?: string; endDate?: string }) => {
+  monitoringTeam: (
+    params?: {
+      startDate?: string;
+      endDate?: string;
+      status?: string;
+      branchId?: string;
+      search?: string;
+      headUserId?: string;
+    },
+    opts?: { signal?: AbortSignal }
+  ) => {
     const q = new URLSearchParams();
     if (params?.startDate) q.set('startDate', params.startDate);
     if (params?.endDate) q.set('endDate', params.endDate);
+    if (params?.status) q.set('status', params.status);
+    if (params?.branchId) q.set('branchId', params.branchId);
+    if (params?.search) q.set('search', params.search);
+    if (params?.headUserId) q.set('headUserId', params.headUserId);
     const qs = q.toString();
-    return req<MonitoringTeamResponse>(`/api/v1/team${qs ? `?${qs}` : ''}`);
+    return req<MonitoringTeamResponse>(`/api/v1/team${qs ? `?${qs}` : ''}`, { signal: opts?.signal });
   },
   assignableRms: (excludeUserId?: string) => {
     const qs = excludeUserId ? `?excludeUserId=${encodeURIComponent(excludeUserId)}` : '';
@@ -572,12 +873,24 @@ export const api = {
       `/api/v1/team/${encodeURIComponent(memberKey)}/leads${qs ? `?${qs}` : ''}`
     );
   },
-  teamVisits: (params?: { startDate?: string; endDate?: string }) => {
+  teamVisits: (
+    params?: {
+      startDate?: string;
+      endDate?: string;
+      branchId?: string;
+      rmNik?: string;
+      status?: string;
+    },
+    opts?: { signal?: AbortSignal }
+  ) => {
     const q = new URLSearchParams();
     if (params?.startDate) q.set('startDate', params.startDate);
     if (params?.endDate) q.set('endDate', params.endDate);
+    if (params?.branchId) q.set('branchId', params.branchId);
+    if (params?.rmNik) q.set('rmNik', params.rmNik);
+    if (params?.status) q.set('status', params.status);
     const qs = q.toString();
-    return req<VisitMapApiItem[]>(`/api/v1/team/visits${qs ? `?${qs}` : ''}`);
+    return req<VisitMapResponse>(`/api/v1/team/visits${qs ? `?${qs}` : ''}`, { signal: opts?.signal });
   },
   reportPreview: (
     scope: 'my' | 'team',

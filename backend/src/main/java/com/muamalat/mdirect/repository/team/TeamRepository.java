@@ -5,6 +5,7 @@ import static com.muamalat.mdirect.repository.JdbcRows.*;
 import com.muamalat.mdirect.model.organization.AccessScope;
 import com.muamalat.mdirect.model.team.*;
 import com.muamalat.mdirect.repository.lead.LeadScopeSql;
+import java.sql.Types;
 import java.time.*;
 import java.util.*;
 import org.springframework.jdbc.core.namedparam.*;
@@ -348,5 +349,67 @@ WHERE a.latitude IS NOT NULL
                 decimal(r, "lng"),
                 instant(r, "visitedAt"),
                 strings(r, "photoKeys")));
+  }
+
+  public String dashboardSummaryJson(
+      UUID actor, LocalDate startDate, LocalDate endDate, LocalDate today) {
+    var params =
+        new MapSqlParameterSource()
+            .addValue("actor", actor, Types.OTHER)
+            .addValue("startDate", startDate, Types.DATE)
+            .addValue("endDate", endDate, Types.DATE)
+            .addValue("today", today, Types.DATE);
+    return jdbc.queryForObject(
+        "SELECT fn_dashboard_summary(:actor, :startDate, :endDate, :today)::text",
+        params,
+        String.class);
+  }
+
+  public String visitMapJson(
+      UUID actor,
+      LocalDate startDate,
+      LocalDate endDate,
+      UUID branchId,
+      String rmNik,
+      String status,
+      LocalDate today) {
+    var params =
+        new MapSqlParameterSource()
+            .addValue("actor", actor, Types.OTHER)
+            .addValue("startDate", startDate, Types.DATE)
+            .addValue("endDate", endDate, Types.DATE)
+            .addValue("branchId", branchId, Types.OTHER)
+            .addValue("rmNik", rmNik, Types.VARCHAR)
+            .addValue("status", status, Types.VARCHAR)
+            .addValue("today", today, Types.DATE);
+    return jdbc.queryForObject(
+        "SELECT fn_visit_map(:actor, :startDate, :endDate, :branchId, :rmNik, :status, :today)::text",
+        params,
+        String.class);
+  }
+
+  public String teamMonitoringJson(
+      UUID actor,
+      LocalDate startDate,
+      LocalDate endDate,
+      String status,
+      UUID branchId,
+      String search,
+      UUID headUserId,
+      LocalDate today) {
+    var params =
+        new MapSqlParameterSource()
+            .addValue("actor", actor, Types.OTHER)
+            .addValue("startDate", startDate, Types.DATE)
+            .addValue("endDate", endDate, Types.DATE)
+            .addValue("status", status, Types.VARCHAR)
+            .addValue("branchId", branchId, Types.OTHER)
+            .addValue("search", search, Types.VARCHAR)
+            .addValue("headUserId", headUserId, Types.OTHER)
+            .addValue("today", today, Types.DATE);
+    return jdbc.queryForObject(
+        "SELECT fn_team_monitoring(:actor, :startDate, :endDate, :status, :branchId, :search, :headUserId, :today)::text",
+        params,
+        String.class);
   }
 }

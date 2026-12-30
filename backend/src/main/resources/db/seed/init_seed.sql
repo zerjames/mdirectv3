@@ -194,4 +194,76 @@ INSERT INTO statuses (code,name,status_class_id) VALUES
     ('CLOSED_BY_SYSTEM','Closed By System',(SELECT id FROM status_classes WHERE code='CLOSED'))
 ON CONFLICT (code) DO NOTHING;
 
+-- Sync V4 domain metadata columns so fresh DB and Testcontainers match migrated databases
+-- without modifying existing master names or is_active flags.
+UPDATE statuses
+SET is_selectable_result = CASE
+    WHEN UPPER(code) IN ('OPEN', 'PENDING', 'CLOSED', 'CLOSED_BY_SYSTEM') THEN FALSE
+    ELSE TRUE
+END;
+
+UPDATE statuses s
+SET outcome_type = CASE
+        WHEN sc.code <> 'CLOSED' THEN 'NEUTRAL'
+        WHEN UPPER(s.code) = 'CLOSED_BY_SYSTEM'
+             OR (s.code || ' ' || s.name) ~* '(closed.?by.?system|auto.?close|system.?close|expired)'
+            THEN 'SYSTEM'
+        WHEN (s.code || ' ' || s.name) ~* '(tidak.?tertarik|not.?interested|tidak.?eligible|out.?of.?coverage|batal|cancel|tolak|reject|gagal|tidak.?bisa.?dihubungi|nomor.?invalid|tulalit|salah.?sambung|sudah.?punya.?produk|tidak.?lanjut|closed.?lost|(^|[^a-z])lost([^a-z]|$))'
+            THEN 'LOST'
+        WHEN (s.code || ' ' || s.name) ~* '(closing|booking.?pembiayaan|akad.?pks|akad.?pembiayaan|pendaftaran.?pks.?berhasil|submit.?form|kbih_submit_form|pencairan|disburse|berhasil.?closing|produk.?terjual|(^|[^a-z])sold([^a-z]|$)|(^|[^a-z])won([^a-z]|$))'
+            THEN 'WON'
+        ELSE 'NEUTRAL'
+    END,
+    outcome_label = CASE
+        WHEN sc.code <> 'CLOSED' THEN NULL
+        WHEN UPPER(s.code) = 'CLOSED_BY_SYSTEM'
+             OR (s.code || ' ' || s.name) ~* '(closed.?by.?system|auto.?close|system.?close|expired)'
+            THEN 'Closed By System'
+        WHEN (s.code || ' ' || s.name) ~* '(tidak.?tertarik|not.?interested)'
+            THEN 'Tidak Tertarik'
+        WHEN (s.code || ' ' || s.name) ~* '(tidak.?eligible|out.?of.?coverage)'
+            THEN 'Tidak Eligible'
+        WHEN (s.code || ' ' || s.name) ~* '(batal|cancel|tolak|reject|gagal)'
+            THEN 'Batal'
+        WHEN (s.code || ' ' || s.name) ~* '(tidak.?bisa.?dihubungi|nomor.?invalid|tulalit|salah.?sambung|sudah.?punya.?produk|tidak.?lanjut|closed.?lost|(^|[^a-z])lost([^a-z]|$))'
+            THEN 'Tidak Lanjut'
+        WHEN (s.code || ' ' || s.name) ~* '(closing|booking.?pembiayaan|akad.?pks|akad.?pembiayaan|pendaftaran.?pks.?berhasil|submit.?form|kbih_submit_form|pencairan|disburse|berhasil.?closing|produk.?terjual|(^|[^a-z])sold([^a-z]|$)|(^|[^a-z])won([^a-z]|$))'
+            THEN 'Berhasil Closing'
+        ELSE 'Selesai Aktivitas'
+    END
+FROM status_classes sc
+WHERE sc.id = s.status_class_id;
+
+UPDATE activity_types
+SET kpi_channel = CASE
+        WHEN UPPER(code) IN ('CALL', 'DEMO-CALL', 'SERVICE_CALL', 'FOLLOW_UP_TELE', 'FOLLOW_UP_FLOW_RATE')
+             OR (code || ' ' || name) ~* '(call|telepon|telpon|tele|phone|whatsapp)'
+            THEN 'CALL'
+        WHEN UPPER(code) IN (
+                'VISIT', 'DEMO-VISIT', 'JOINT_VISIT', 'EVENT', 'TRAINING',
+                'PROSES_PKS', 'SERVICE_WALK_IN', 'ENGAGEMENT_DEVELOPER',
+                'AKAD_PEMBIAYAAN', 'DOCUMENT_PICK_UP'
+             )
+             OR (code || ' ' || name) ~* '(visit|kunjungan|tatap.?muka|face.?to.?face|event|training|akad|walk.?in|pks|developer|pick.?up|pickup)'
+            THEN 'VISIT'
+        ELSE 'OTHER'
+    END;
+
+UPDATE activity_types
+SET requires_geotag = (kpi_channel = 'VISIT');
+
+UPDATE customer_categories
+SET is_priority = (UPPER(code) LIKE '%PRIORIT%' OR UPPER(name) LIKE '%PRIORIT%');
+
+UPDATE roles
+SET is_branch_manager = (
+    UPPER(code) LIKE '%SUPERVISOR%'
+    OR UPPER(code) LIKE '%SPV%'
+    OR UPPER(code) LIKE '%HEAD%'
+    OR UPPER(code) LIKE '%BM%'
+    OR UPPER(name) LIKE '%KEPALA CABANG%'
+    OR UPPER(name) LIKE '%BRANCH MANAGER%'
+    OR UPPER(name) LIKE '%SUPERVISOR%'
+);
+
 COMMIT;

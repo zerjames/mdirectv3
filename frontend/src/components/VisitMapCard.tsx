@@ -13,61 +13,28 @@ import {
   ArrowLeft,
   X,
 } from 'lucide-react';
-import { formatDateTimeID, formatIDR } from '../api';
-import { classifyClosedOutcome } from '../utils/leadOutcome';
+import {
+  api,
+  formatDateTimeID,
+  formatIDR,
+  isAbortError,
+  reportApiError,
+  VisitMapApiItem,
+  VisitMapBranchCluster,
+  VisitMapBranchOption,
+  VisitMapResponse,
+  VisitMapRmOption,
+} from '../api';
+import { formatShortStreetAddress } from '../utils/displayFormat';
 
-export interface VisitMapPoint {
-  id: string;
-  leadId: string;
-  clientName: string;
-  rmNik: string;
-  rmName: string;
-  branchId?: string | null;
-  branchCode?: string | null;
-  branchName?: string | null;
-  branchRegion?: string | null;
-  bmName?: string | null;
-  product: string;
-  status: string;
-  statusCode?: string | null;
-  statusName?: string | null;
-  closedResult?: string | null;
-  amount: number;
-  activityType: string;
-  activityResult: string;
-  visitLocation: string;
-  lat: number;
-  lng: number;
-  visitedAt: string;
-  photoPath?: string | null;
-  photoName?: string | null;
-}
-
-export interface VisitMapRmOption {
-  nik: string;
-  name: string;
-  branchId?: string | null;
-  branchName?: string | null;
-}
-
-export interface VisitMapBranchOption {
-  branchId: string;
-  branchName: string;
-  bmName?: string | null;
-  region?: string | null;
-}
+export type VisitMapPoint = VisitMapApiItem;
+export type { VisitMapBranchOption, VisitMapRmOption };
 
 interface VisitMapCardProps {
-  visits: VisitMapPoint[];
-  rmOptions: VisitMapRmOption[];
-  branchOptions?: VisitMapBranchOption[];
-  isMultiBranch?: boolean;
   startDate: string;
   endDate: string;
   rangeLabel: string;
-  loading?: boolean;
   onOpenLead: (leadId: string) => void;
-  onPhotoExpired?: () => void;
 }
 
 type VisitOutcomeKey = 'pending' | 'closed_won' | 'closed_lost';
@@ -80,63 +47,9 @@ interface VisitCluster {
   visits: VisitMapPoint[];
 }
 
-interface BranchSummaryGroup {
-  branchId: string;
-  branchName: string;
-  bmName: string | null;
-  region: string | null;
-  pendingCount: number;
-  closedWonCount: number;
-  closedLostCount: number;
-  totalCount: number;
-  totalAmount: number;
-  centerLat: number;
-  centerLng: number;
-  visits: VisitMapPoint[];
-}
+const DEFAULT_CENTER: [number, number] = [-6.22497, 106.83081];
 
-const RAW_COORD_REGEX = /\(?\s*-?\d{1,2}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}\s*\)?/g;
-const ADMIN_PART_REGEX =
-  /^(daerah\s+khusus|dki\s+jakarta|jakarta\s+(selatan|pusat|timur|barat|utara)|jawa\s+(barat|tengah|timur)|banten|sumatera|kalimantan|sulawesi|papua|bali|nusa\s+tenggara|maluku|indonesia|provinsi\b|kota\b|kabupaten\b|kab\.\b|kecamatan\b|kec\.\b|kelurahan\b|kel\.\b|rw\b|rt\b|\d{5}$)/i;
-const STREET_PART_REGEX = /^(jalan|jl\.?|gang|gg\.?|komplek|kompleks|kav\.?|boulevard|blvd\.?)\b/i;
-const DEFAULT_CENTER: [number, number] = [-6.22497, 106.83081]; // Jakarta Selatan (Muamalat Tower area)
-
-function resolveVisitOutcome(
-  v: Pick<VisitMapPoint, 'status' | 'statusCode' | 'statusName' | 'closedResult' | 'activityResult'>
-): VisitOutcomeKey {
-  const s = (v.status || '').trim().toLowerCase();
-  const code = (v.statusCode || '').trim().toUpperCase();
-  const isClosed = s === 'closed' || s.startsWith('closed') || code === 'CLOSED_BY_SYSTEM';
-  if (!isClosed) return 'pending';
-  const effectiveResult = (v.closedResult || v.statusName || v.activityResult || '').trim();
-  const outcome = classifyClosedOutcome(
-    {
-      leadId: '',
-      referenceNo: '',
-      clientName: '',
-      leadsType: '',
-      customerCategory: '',
-      segment: '',
-      product: '',
-      amount: 0,
-      status: 'Closed',
-      statusCode: v.statusCode || undefined,
-      statusName: v.statusName || undefined,
-      source: '',
-      dueDate: '',
-      createdAt: '',
-      remarks: '',
-      ownerNik: '',
-      actionedToday: false,
-      closedResult: effectiveResult,
-      isClosedBySystem: code === 'CLOSED_BY_SYSTEM',
-    },
-    effectiveResult
-  );
-  return outcome.isWon ? 'closed_won' : 'closed_lost';
-}
-
-function getOutcomeDisplay(outcome: VisitOutcomeKey): {
+function getOutcomeDisplay(outcome: VisitOutcomeKey, labelOverride?: string): {
   label: string;
   pinFill: string;
   pinHalo: string;
@@ -145,7 +58,7 @@ function getOutcomeDisplay(outcome: VisitOutcomeKey): {
 } {
   if (outcome === 'closed_won') {
     return {
-      label: 'Closed Won',
+      label: labelOverride || 'Closed Won',
       pinFill: '#059669',
       pinHalo: 'rgba(5,150,105,0.26)',
       badgeClass: 'bg-[#ECFDF5] border border-[#A7F3D0] text-[#059669]',
@@ -154,7 +67,7 @@ function getOutcomeDisplay(outcome: VisitOutcomeKey): {
   }
   if (outcome === 'closed_lost') {
     return {
-      label: 'Closed Lost',
+      label: labelOverride || 'Closed Lost',
       pinFill: '#6B7280',
       pinHalo: 'rgba(107,114,128,0.26)',
       badgeClass: 'bg-[#F3F4F6] border border-[#D1D5DB] text-[#6B7280]',
@@ -162,7 +75,7 @@ function getOutcomeDisplay(outcome: VisitOutcomeKey): {
     };
   }
   return {
-    label: 'Pending',
+    label: labelOverride || 'Pending',
     pinFill: '#C59B48',
     pinHalo: 'rgba(197,155,72,0.28)',
     badgeClass: 'bg-[#FEF9EC] border border-[#E7C983] text-[#92610B]',
@@ -170,17 +83,17 @@ function getOutcomeDisplay(outcome: VisitOutcomeKey): {
   };
 }
 
-function parseValidCoord(value: unknown, min: number, max: number): number | null {
-  if (value === null || value === undefined || typeof value === 'boolean') return null;
-  if (typeof value === 'string' && value.trim() === '') return null;
-  const num = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(num)) return null;
-  if (num < min || num > max) return null;
-  return num;
-}
-
 function isValidLatLng(lat: unknown, lng: unknown): boolean {
-  return parseValidCoord(lat, -90, 90) !== null && parseValidCoord(lng, -180, 180) !== null;
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  return (
+    Number.isFinite(nLat) &&
+    Number.isFinite(nLng) &&
+    nLat >= -90 &&
+    nLat <= 90 &&
+    nLng >= -180 &&
+    nLng <= 180
+  );
 }
 
 function hasUsableMapSize(map: L.Map): boolean {
@@ -190,33 +103,6 @@ function hasUsableMapSize(map: L.Map): boolean {
   return Number.isFinite(size.x) && Number.isFinite(size.y) && size.x > 0 && size.y > 0;
 }
 
-function sanitizeLocationDisplay(loc?: string | null): string {
-  if (!loc) return 'Lokasi Visit Terverifikasi';
-  const cleaned = loc
-    .replace(RAW_COORD_REGEX, '')
-    .replace(/\s{2,}/g, ' ')
-    .replace(/^[,\s-]+|[,\s-]+$/g, '')
-    .trim();
-  return cleaned || 'Lokasi Visit Terverifikasi';
-}
-
-function formatShortStreetAddress(loc?: string | null): string {
-  const clean = sanitizeLocationDisplay(loc);
-  if (clean === 'Lokasi Visit Terverifikasi') return clean;
-  const parts = clean
-    .split(',')
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .filter((p) => !ADMIN_PART_REGEX.test(p));
-  if (parts.length === 0) return 'Lokasi Visit Terverifikasi';
-  const shorten = (s: string) =>
-    s.replace(/^Jalan\s+/i, 'Jl. ').replace(/\bProfesor\s+Doktor\b/gi, 'Prof. Dr.');
-  const streetIdx = parts.findIndex((p) => STREET_PART_REGEX.test(p));
-  if (streetIdx === 0) return shorten(parts[0]);
-  if (streetIdx > 0) return `${parts[0]}, ${shorten(parts[streetIdx])}`;
-  return shorten(parts[0]);
-}
-
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -224,21 +110,6 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function toWibDateKey(iso: string): string | null {
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return null;
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Jakarta',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(dt);
-  const y = parts.find((p) => p.type === 'year')?.value;
-  const m = parts.find((p) => p.type === 'month')?.value;
-  const d = parts.find((p) => p.type === 'day')?.value;
-  return y && m && d ? `${y}-${m}-${d}` : null;
 }
 
 function createPinIcon(outcome: VisitOutcomeKey, isSelected: boolean): L.DivIcon {
@@ -277,9 +148,8 @@ function createClusterPinIcon(visits: VisitMapPoint[], hasSelected: boolean): L.
   let lostCount = 0;
   let pendingCount = 0;
   for (const v of visits) {
-    const oc = resolveVisitOutcome(v);
-    if (oc === 'closed_won') wonCount += 1;
-    else if (oc === 'closed_lost') lostCount += 1;
+    if (v.outcome === 'closed_won') wonCount += 1;
+    else if (v.outcome === 'closed_lost') lostCount += 1;
     else pendingCount += 1;
   }
 
@@ -335,7 +205,7 @@ function createClusterPinIcon(visits: VisitMapPoint[], hasSelected: boolean): L.
   });
 }
 
-function createBranchSummaryPinIcon(group: BranchSummaryGroup): L.DivIcon {
+function createBranchSummaryPinIcon(group: VisitMapBranchCluster): L.DivIcon {
   const shortName = escapeHtml(
     group.branchName.length > 22 ? `${group.branchName.slice(0, 21)}...` : group.branchName
   );
@@ -369,7 +239,7 @@ function buildDesktopPopupHtml(v: VisitMapPoint): string {
   const safeActivity = escapeHtml(`${v.activityType} — ${v.closedResult || v.statusName || v.activityResult}`);
   const safeTime = escapeHtml(formatDateTimeID(v.visitedAt));
   const safeAmount = escapeHtml(formatIDR(v.amount));
-  const vis = getOutcomeDisplay(resolveVisitOutcome(v));
+  const vis = getOutcomeDisplay(v.outcome, v.outcomeLabel);
   const safeStatus = escapeHtml(vis.label);
   const mapsHref = `https://www.google.com/maps?q=${encodeURIComponent(`${v.lat},${v.lng}`)}`;
 
@@ -411,7 +281,7 @@ function buildClusterPopupHtml(cluster: VisitCluster): string {
   const rows = cluster.visits
     .slice(0, 8)
     .map((v) => {
-      const vis = getOutcomeDisplay(resolveVisitOutcome(v));
+      const vis = getOutcomeDisplay(v.outcome, v.outcomeLabel);
       const safeRm = escapeHtml(v.rmName || v.rmNik || 'RM');
       const safeSub = escapeHtml(formatVisitSubtext(v));
       return `
@@ -435,38 +305,34 @@ function buildClusterPopupHtml(cluster: VisitCluster): string {
   `;
 }
 
+const EMPTY_VISIT_MAP: VisitMapResponse = {
+  points: [],
+  statusCounts: { all: 0, pending: 0, closedWon: 0, closedLost: 0 },
+  branchOptions: [],
+  rmOptions: [],
+  branchClusters: [],
+  isMultiBranch: false,
+};
+
 export function VisitMapCard({
-  visits,
-  rmOptions,
-  branchOptions = [],
-  isMultiBranch = false,
   startDate,
   endDate,
   rangeLabel,
-  loading = false,
   onOpenLead,
-  onPhotoExpired,
 }: VisitMapCardProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
-  const refreshedPhotos = useRef(new Map<string, number>());
   const [selectedBranch, setSelectedBranch] = useState<string>('ALL');
   const [selectedRm, setSelectedRm] = useState<string>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mobileSheetVisit, setMobileSheetVisit] = useState<VisitMapPoint | null>(null);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [data, setData] = useState<VisitMapResponse>(EMPTY_VISIT_MAP);
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
 
-  function refreshPhoto(url?: string | null) {
-    if (!url || !onPhotoExpired) return false;
-    const key = new URL(url, window.location.href).pathname;
-    const previous = refreshedPhotos.current.get(key);
-    if (previous !== undefined && Date.now() - previous < 60_000) return false;
-    refreshedPhotos.current.set(key, Date.now());
-    onPhotoExpired();
-    return true;
-  }
-
+  const refreshedPhotos = useRef(new Map<string, number>());
   const mapSectionRef = useRef<HTMLElement | null>(null);
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
@@ -476,6 +342,16 @@ export function VisitMapCard({
   const onOpenLeadRef = useRef(onOpenLead);
   onOpenLeadRef.current = onOpenLead;
 
+  function refreshPhoto(url?: string | null) {
+    if (!url) return false;
+    const key = new URL(url, window.location.href).pathname;
+    const previous = refreshedPhotos.current.get(key);
+    if (previous !== undefined && Date.now() - previous < 60_000) return false;
+    refreshedPhotos.current.set(key, Date.now());
+    setReloadNonce((n) => n + 1);
+    return true;
+  }
+
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)');
     const update = () => setIsDesktop(mq.matches);
@@ -484,192 +360,60 @@ export function VisitMapCard({
     return () => mq.removeEventListener('change', update);
   }, []);
 
-  // Strictly keep ONLY Pending & Closed visits with valid finite lat/lng (exclude Open, null, empty, NaN)
-  // & sync with active Dashboard date range
-  const eligibleVisits = useMemo<VisitMapPoint[]>(() => {
-    const valid: VisitMapPoint[] = [];
-    for (const v of visits) {
-      const s = (v.status || '').trim().toLowerCase();
-      const isClosedStatus =
-        s === 'closed' ||
-        s.startsWith('closed') ||
-        (v.statusCode || '').trim().toUpperCase() === 'CLOSED_BY_SYSTEM';
-      if (s !== 'pending' && !isClosedStatus) continue;
-      const lat = parseValidCoord(v.lat, -90, 90);
-      const lng = parseValidCoord(v.lng, -180, 180);
-      if (lat === null || lng === null) continue;
-      const dateKey = toWibDateKey(v.visitedAt);
-      if (dateKey) {
-        if (startDate && dateKey < startDate) continue;
-        if (endDate && dateKey > endDate) continue;
-      }
-      valid.push({ ...v, lat, lng });
-    }
-    return valid;
-  }, [visits, startDate, endDate]);
-
-  // Distinct branches combining props + any branches appearing in eligibleVisits
-  const allBranchOptions = useMemo<VisitMapBranchOption[]>(() => {
-    const map = new Map<string, VisitMapBranchOption>();
-    for (const b of branchOptions) {
-      if (b.branchId) map.set(b.branchId, b);
-    }
-    for (const v of eligibleVisits) {
-      const bId = v.branchId || v.branchName || '';
-      if (!bId) continue;
-      if (!map.has(bId)) {
-        map.set(bId, {
-          branchId: bId,
-          branchName: v.branchName || bId,
-          bmName: v.bmName || null,
-          region: v.branchRegion || null,
-        });
-      } else {
-        const cur = map.get(bId)!;
-        if (!cur.bmName && v.bmName) cur.bmName = v.bmName;
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => a.branchName.localeCompare(b.branchName));
-  }, [branchOptions, eligibleVisits]);
-
-  const effectiveMultiBranch = isMultiBranch || allBranchOptions.length > 1;
-
-  // Build unique RM options (scoped to selectedBranch when multi-branch)
-  const allRmOptions = useMemo<VisitMapRmOption[]>(() => {
-    const map = new Map<string, VisitMapRmOption>();
-    for (const r of rmOptions) {
-      if (!r.nik) continue;
-      if (effectiveMultiBranch && selectedBranch !== 'ALL' && r.branchId && r.branchId !== selectedBranch) {
-        continue;
-      }
-      map.set(r.nik, r);
-    }
-    for (const v of eligibleVisits) {
-      const bId = v.branchId || v.branchName || '';
-      if (effectiveMultiBranch && selectedBranch !== 'ALL' && bId !== selectedBranch) {
-        continue;
-      }
-      if (v.rmNik && !map.has(v.rmNik)) {
-        map.set(v.rmNik, {
-          nik: v.rmNik,
-          name: v.rmName,
-          branchId: bId || null,
-          branchName: v.branchName || null,
-        });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => a.nik.localeCompare(b.nik));
-  }, [rmOptions, eligibleVisits, effectiveMultiBranch, selectedBranch]);
-
-  // Reset selectedRm if it's no longer in the filtered branch
+  // Fetch directly from DB-centric /api/v1/team/visits with 300ms debounce and AbortController
   useEffect(() => {
-    if (selectedRm !== 'ALL' && !allRmOptions.some((r) => r.nik === selectedRm)) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      api
+        .teamVisits(
+          {
+            startDate,
+            endDate,
+            branchId: selectedBranch !== 'ALL' ? selectedBranch : undefined,
+            rmNik: selectedRm !== 'ALL' ? selectedRm : undefined,
+            status: statusFilter,
+          },
+          { signal: controller.signal }
+        )
+        .then((res) => {
+          setData(res || EMPTY_VISIT_MAP);
+        })
+        .catch((err) => {
+          if (!isAbortError(err)) reportApiError(err);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [startDate, endDate, selectedBranch, selectedRm, statusFilter, reloadNonce]);
+
+  const effectiveMultiBranch = Boolean(data.isMultiBranch);
+  const allBranchOptions = data.branchOptions || [];
+  const allRmOptions = data.rmOptions || [];
+  const statusCounts = data.statusCounts || EMPTY_VISIT_MAP.statusCounts;
+  const positionedVisits = useMemo(
+    () => (data.points || []).filter((v) => isValidLatLng(v.lat, v.lng)),
+    [data.points]
+  );
+  const branchGroups = useMemo(
+    () => (data.branchClusters || []).filter((g) => isValidLatLng(g.centerLat, g.centerLng)),
+    [data.branchClusters]
+  );
+  const isBranchSummaryMode = effectiveMultiBranch && selectedBranch === 'ALL' && selectedRm === 'ALL';
+
+  useEffect(() => {
+    if (selectedRm !== 'ALL' && allRmOptions.length > 0 && !allRmOptions.some((r) => r.nik === selectedRm)) {
       setSelectedRm('ALL');
     }
   }, [allRmOptions, selectedRm]);
 
-  // Branch & RM scoped visits (before status filter, for accurate status counts)
-  const scopeVisits = useMemo(() => {
-    return eligibleVisits.filter((v) => {
-      const bId = v.branchId || v.branchName || '';
-      if (effectiveMultiBranch && selectedBranch !== 'ALL' && bId !== selectedBranch) return false;
-      if (selectedRm !== 'ALL' && v.rmNik !== selectedRm) return false;
-      return true;
-    });
-  }, [eligibleVisits, effectiveMultiBranch, selectedBranch, selectedRm]);
-
-  const statusCounts = useMemo(() => {
-    let pending = 0;
-    let closedWon = 0;
-    let closedLost = 0;
-    for (const v of scopeVisits) {
-      const oc = resolveVisitOutcome(v);
-      if (oc === 'pending') pending += 1;
-      else if (oc === 'closed_won') closedWon += 1;
-      else closedLost += 1;
-    }
-    return { all: scopeVisits.length, pending, closedWon, closedLost };
-  }, [scopeVisits]);
-
-  const filteredVisits = useMemo(() => {
-    if (statusFilter === 'ALL') return scopeVisits;
-    const target: VisitOutcomeKey =
-      statusFilter === 'PENDING'
-        ? 'pending'
-        : statusFilter === 'CLOSED_WON'
-        ? 'closed_won'
-        : 'closed_lost';
-    return scopeVisits.filter((v) => resolveVisitOutcome(v) === target);
-  }, [scopeVisits, statusFilter]);
-
-  // Whether we are in RH/HQ multi-branch summary pin mode
-  const isBranchSummaryMode = effectiveMultiBranch && selectedBranch === 'ALL' && selectedRm === 'ALL';
-
-  // Aggregate per-branch summary groups for RH/HQ overview mode
-  const branchGroups = useMemo<BranchSummaryGroup[]>(() => {
-    if (!isBranchSummaryMode) return [];
-    const map = new Map<string, VisitMapPoint[]>();
-    for (const v of filteredVisits) {
-      if (!isValidLatLng(v.lat, v.lng)) continue;
-      const key = v.branchId || v.branchName || 'CABANG-UTAMA';
-      const list = map.get(key) || [];
-      list.push(v);
-      map.set(key, list);
-    }
-    const groups: BranchSummaryGroup[] = [];
-    for (const [bId, list] of map.entries()) {
-      if (list.length === 0) continue;
-      const opt = allBranchOptions.find((b) => b.branchId === bId);
-      const first = list[0];
-      let pendingCount = 0;
-      let closedWonCount = 0;
-      let closedLostCount = 0;
-      let totalAmount = 0;
-      let sumLat = 0;
-      let sumLng = 0;
-      let validCoordCount = 0;
-      for (const item of list) {
-        const lat = parseValidCoord(item.lat, -90, 90);
-        const lng = parseValidCoord(item.lng, -180, 180);
-        if (lat === null || lng === null) continue;
-        const oc = resolveVisitOutcome(item);
-        if (oc === 'pending') pendingCount += 1;
-        else if (oc === 'closed_won') closedWonCount += 1;
-        else closedLostCount += 1;
-        totalAmount += Number(item.amount || 0);
-        sumLat += lat;
-        sumLng += lng;
-        validCoordCount += 1;
-      }
-      if (validCoordCount === 0) continue;
-      const centerLat = sumLat / validCoordCount;
-      const centerLng = sumLng / validCoordCount;
-      if (!isValidLatLng(centerLat, centerLng)) continue;
-      groups.push({
-        branchId: bId,
-        branchName: opt?.branchName || first.branchName || 'Cabang Bank Muamalat',
-        bmName: opt?.bmName || first.bmName || null,
-        region: opt?.region || first.branchRegion || null,
-        pendingCount,
-        closedWonCount,
-        closedLostCount,
-        totalCount: validCoordCount,
-        totalAmount,
-        centerLat,
-        centerLng,
-        visits: list,
-      });
-    }
-    return groups.sort((a, b) => b.totalCount - a.totalCount || a.branchName.localeCompare(b.branchName));
-  }, [isBranchSummaryMode, filteredVisits, allBranchOptions]);
-
-  const positionedVisits = useMemo(() => {
-    return filteredVisits
-      .filter((v) => isValidLatLng(v.lat, v.lng))
-      .map((v) => ({ ...v, displayLat: v.lat, displayLng: v.lng }));
-  }, [filteredVisits]);
-
-  // Group overlapping pins into numbered cluster markers (~55m radius)
+  // Visual pin clustering for markers at nearly identical coordinates (~55m radius)
   const visitClusters = useMemo<VisitCluster[]>(() => {
     const clusters: VisitCluster[] = [];
     const visitedIdx = new Set<number>();
@@ -709,13 +453,10 @@ export function VisitMapCard({
   isBranchSummaryModeRef.current = isBranchSummaryMode;
 
   function fitMapToCurrentView(map: L.Map, animate = false) {
-    // Guard: Leaflet flyTo/fitBounds throws Invalid LatLng (NaN, NaN) on hidden 0x0 containers
-    if (!hasUsableMapSize(map)) {
-      return;
-    }
+    if (!hasUsableMapSize(map)) return;
 
     if (isBranchSummaryModeRef.current) {
-      const groups = branchGroupsRef.current.filter((g) => isValidLatLng(g.centerLat, g.centerLng));
+      const groups = branchGroupsRef.current;
       if (groups.length === 0) {
         map.setView(DEFAULT_CENTER, 5, { animate: false });
         return;
@@ -735,18 +476,18 @@ export function VisitMapCard({
       return;
     }
 
-    const points = positionedVisitsRef.current.filter((v) => isValidLatLng(v.displayLat, v.displayLng));
+    const points = positionedVisitsRef.current;
     if (points.length === 0) {
       map.setView(DEFAULT_CENTER, 5, { animate: false });
       return;
     }
     if (points.length === 1) {
-      const target: [number, number] = [points[0].displayLat, points[0].displayLng];
+      const target: [number, number] = [points[0].lat, points[0].lng];
       if (animate) map.flyTo(target, 13, { duration: 0.5 });
       else map.setView(target, 13, { animate: false });
       return;
     }
-    const bounds = L.latLngBounds(points.map((v) => [v.displayLat, v.displayLng] as [number, number]));
+    const bounds = L.latLngBounds(points.map((v) => [v.lat, v.lng] as [number, number]));
     if (bounds.isValid()) {
       map.fitBounds(bounds, { padding: [32, 32], maxZoom: 13, animate });
     } else {
@@ -754,13 +495,11 @@ export function VisitMapCard({
     }
   }
 
-  // Reset selection to null whenever filters or date range change (never auto-select first card)
   useEffect(() => {
     setSelectedId(null);
     setMobileSheetVisit(null);
   }, [statusFilter, selectedBranch, selectedRm, startDate, endDate, isBranchSummaryMode]);
 
-  // Clear selectedId if it no longer exists in positionedVisits
   useEffect(() => {
     if (!selectedId) return;
     if (isBranchSummaryMode || !positionedVisits.some((v) => v.id === selectedId)) {
@@ -829,18 +568,14 @@ export function VisitMapCard({
     };
   }, []);
 
-  // Re-invalidate Leaflet size when switching Desktop <-> Mobile breakpoint
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
-    if (!isDesktop) {
-      map.closePopup();
-    }
+    if (!isDesktop) map.closePopup();
     const t = window.setTimeout(() => map.invalidateSize(), 120);
     return () => window.clearTimeout(t);
   }, [isDesktop]);
 
-  // Sync markers whenever filtered points, branch summary mode, selection, or viewport mode changes
   useEffect(() => {
     const map = mapInstanceRef.current;
     const layer = markersLayerRef.current;
@@ -851,7 +586,6 @@ export function VisitMapCard({
 
     if (isBranchSummaryMode) {
       branchGroups.forEach((bg) => {
-        if (!isValidLatLng(bg.centerLat, bg.centerLng)) return;
         const marker = L.marker([bg.centerLat, bg.centerLng], {
           icon: createBranchSummaryPinIcon(bg),
           zIndexOffset: 300,
@@ -873,7 +607,7 @@ export function VisitMapCard({
       const marker = L.marker([cluster.lat, cluster.lng], {
         icon: isMulti
           ? createClusterPinIcon(cluster.visits, hasSelected)
-          : createPinIcon(resolveVisitOutcome(single), hasSelected),
+          : createPinIcon(single.outcome, hasSelected),
         zIndexOffset: hasSelected ? 500 : isMulti ? 300 : 0,
       });
 
@@ -930,14 +664,12 @@ export function VisitMapCard({
     }
   }, [isBranchSummaryMode, branchGroups, visitClusters, selectedId, isDesktop]);
 
-  // Fit bounds automatically whenever filtered view changes
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
     fitMapToCurrentView(map, true);
   }, [isBranchSummaryMode, branchGroups, positionedVisits]);
 
-  // Close Mobile bottom sheet on Escape or when switching to Desktop
   useEffect(() => {
     if (!mobileSheetVisit) return;
     if (isDesktop) {
@@ -1010,7 +742,7 @@ export function VisitMapCard({
             <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
               <h2 className="text-[15px] font-bold text-[#111827] leading-snug">Peta Sebaran Kunjungan RM</h2>
               <span className="px-2.5 py-0.5 rounded-full bg-[#FAF8FD] border border-[#DDD6FE] text-[12px] lg:text-[10.5px] font-semibold text-[#5B2C91] tabular-nums whitespace-nowrap">
-                {filteredVisits.length} kunjungan
+                {positionedVisits.length} kunjungan
               </span>
             </div>
             {rangeLabel && (
@@ -1022,7 +754,7 @@ export function VisitMapCard({
         </div>
 
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center lg:justify-between xl:flex-nowrap gap-2 lg:gap-3 min-w-0">
-          {/* Status Filter Buttons: Mobile 1 baris horizontal scrollable chips; Desktop inline-flex */}
+          {/* Status Filter Buttons */}
           <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-0.5 -mx-1 px-1 lg:mx-0 lg:px-0 lg:pb-0 lg:overflow-visible lg:inline-flex [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {(
               [
@@ -1058,7 +790,6 @@ export function VisitMapCard({
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 lg:ml-auto lg:shrink-0">
-            {/* Multi-Branch (RH / HQ) Dropdown: Semua Cabang / BM */}
             {effectiveMultiBranch && (
               <select
                 aria-label="Filter kunjungan per Cabang atau BM"
@@ -1076,7 +807,6 @@ export function VisitMapCard({
               </select>
             )}
 
-            {/* RM Filter Dropdown */}
             <select
               aria-label="Filter kunjungan per RM"
               value={selectedRm}
@@ -1104,13 +834,11 @@ export function VisitMapCard({
         </div>
       </div>
 
-      {/* Map + Synchronized Sidebar / Mobile Detail Card */}
+      {/* Map + Synchronized Sidebar */}
       <div className="grid grid-cols-1 lg:grid-cols-12">
-        {/* Leaflet Map Canvas (isolated z-0 so it stays beneath sticky header & mobile drawer) */}
         <div className="lg:col-span-8 relative z-0 isolate border-b lg:border-b-0 lg:border-r border-[#E5E7EB] bg-[#F3F4F6]">
           <div ref={mapContainerRef} className="mdirect-leaflet w-full h-[260px] sm:h-[320px] lg:h-[400px]" />
 
-          {/* Compact Legend Overlay */}
           <div className="pointer-events-none absolute bottom-3 left-3 z-[400] bg-white/95 border border-[#E5E7EB] rounded-lg px-2.5 py-1.5 shadow-sm flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold text-[#374151]">
             {isBranchSummaryMode ? (
               <span className="inline-flex items-center gap-1.5">
@@ -1135,7 +863,7 @@ export function VisitMapCard({
             )}
           </div>
 
-          {!loading && filteredVisits.length === 0 && (
+          {!loading && positionedVisits.length === 0 && (
             <div className="pointer-events-none absolute inset-0 z-[400] flex items-center justify-center p-4 bg-white/75 backdrop-blur-[1px]">
               <div className="bg-white border border-[#E5E7EB] rounded-xl px-4 py-3 text-center max-w-[320px] shadow-sm">
                 <div className="text-[13px] font-bold text-[#111827]">
@@ -1149,7 +877,6 @@ export function VisitMapCard({
           )}
         </div>
 
-        {/* Synchronized Sidebar: Branch Summary (RH/HQ Semua Cabang) OR Detailed RM Visit List (Mobile: ikut gulir halaman; Desktop: scroll internal 400px) */}
         <div className="lg:col-span-4 flex flex-col bg-[#FAFAFC] lg:h-[400px]">
           <div className="px-4 py-2.5 bg-white border-b border-[#E5E7EB] flex items-center justify-between gap-2 shrink-0">
             {isBranchSummaryMode ? (
@@ -1254,7 +981,7 @@ export function VisitMapCard({
               positionedVisits.map((v) => {
                 const isSelected = v.id === selectedVisit?.id;
                 const shortStreet = formatShortStreetAddress(v.visitLocation);
-                const vis = getOutcomeDisplay(resolveVisitOutcome(v));
+                const vis = getOutcomeDisplay(v.outcome, v.outcomeLabel);
                 return (
                   <div
                     key={v.id}
@@ -1277,7 +1004,9 @@ export function VisitMapCard({
                       {v.photoPath && (
                         <img
                           src={v.photoPath}
-                          onLoad={(e) => { e.currentTarget.style.display = ''; }}
+                          onLoad={(e) => {
+                            e.currentTarget.style.display = '';
+                          }}
                           alt={v.rmName}
                           className="w-11 h-11 rounded-lg object-cover border border-[#E5E7EB] shrink-0"
                           onError={(e) => {
@@ -1352,9 +1081,9 @@ export function VisitMapCard({
         </div>
       </div>
 
-      {/* Mobile Bottom Sheet Detail Kunjungan (z-50 di atas bottom nav z-30, aman dari safe-area) */}
+      {/* Mobile Bottom Sheet Detail Kunjungan */}
       {!isBranchSummaryMode && mobileSheetVisit && (() => {
-        const sheetVis = getOutcomeDisplay(resolveVisitOutcome(mobileSheetVisit));
+        const sheetVis = getOutcomeDisplay(mobileSheetVisit.outcome, mobileSheetVisit.outcomeLabel);
         const sheetStreet = formatShortStreetAddress(mobileSheetVisit.visitLocation);
         return (
           <div

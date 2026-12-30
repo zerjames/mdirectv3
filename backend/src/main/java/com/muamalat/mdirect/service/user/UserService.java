@@ -1,5 +1,6 @@
 package com.muamalat.mdirect.service.user;
 
+import com.muamalat.mdirect.dto.response.attendance.AttendanceResponse;
 import com.muamalat.mdirect.exception.BusinessException;
 import com.muamalat.mdirect.model.organization.*;
 import com.muamalat.mdirect.model.user.*;
@@ -44,6 +45,7 @@ public class UserService {
     var roles = users.roles(activeIds);
     var targets = users.targets(activeIds);
     var unread = users.unread(activeIds);
+    var activeLeads = users.activeLeadCounts(activeIds);
     var supervisors = organizations.supervisors(activeIds);
     var scoped = organizations.scopedUsers(activeIds);
     var uplineChains = organizations.uplineChains(activeIds);
@@ -57,10 +59,34 @@ public class UserService {
           var primary = list.stream().filter(Assignment::primary).findFirst().orElse(null);
           boolean hq = scoped.contains(id), monitor = hq || supervisors.contains(id);
           var att = today.get(id);
+          boolean onApprovedLeave = approvedLeaveToday.contains(id);
           String attendanceCode =
-              approvedLeaveToday.contains(id)
-                  ? "CUTI"
-                  : (att == null ? null : att.workModeCode());
+              onApprovedLeave ? "CUTI" : (att == null ? null : att.workModeCode());
+          AttendanceResponse todayAttendance =
+              onApprovedLeave
+                  ? new AttendanceResponse(
+                      true,
+                      att == null ? null : att.attendanceId(),
+                      todayDate,
+                      att == null ? null : att.workModeId(),
+                      "CUTI",
+                      "Cuti",
+                      att == null ? null : att.leaveRequestId(),
+                      att == null ? null : att.checkedInAt(),
+                      att == null ? null : att.updatedAt())
+                  : att == null
+                      ? new AttendanceResponse(
+                          false, null, todayDate, null, null, null, null, null, null)
+                      : new AttendanceResponse(
+                          true,
+                          att.attendanceId(),
+                          att.businessDate(),
+                          att.workModeId(),
+                          att.workModeCode(),
+                          att.workModeName(),
+                          att.leaveRequestId(),
+                          att.checkedInAt(),
+                          att.updatedAt());
           result.put(
               id,
               new UserProfile(
@@ -73,6 +99,8 @@ public class UserService {
                   monitor,
                   attendanceCode,
                   att == null ? null : att.checkedInAt(),
+                  todayAttendance,
+                  activeLeads.getOrDefault(id, 0),
                   targets.getOrDefault(id, List.of()),
                   unread.getOrDefault(id, 0)));
         });

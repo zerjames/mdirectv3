@@ -21,33 +21,31 @@ import {
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
-import { api, AssignableRm, Lead, MasterData, User, reportApiError, formatDateID, formatIDR } from '../api';
+import {
+  api,
+  AssignableRm,
+  formatDateID,
+  formatIDR,
+  isAbortError,
+  Lead,
+  LeadBoardResponse,
+  LeadBoardStaff,
+  reportApiError,
+  User,
+} from '../api';
 import { BulkReassignModal } from '../components/BulkReassignModal';
 import {
-  getLeadPriorityScore,
-  getMasterPriorityTokens,
-  isLeadOverdue,
-  isPriorityCustomer,
+  getDateKeyInTimeZone,
   MyLeadsQuickFilter,
-} from '../utils/leadPriority';
-import { classifyClosedOutcome, isClosedBySystemLead } from '../utils/leadOutcome';
-import { getDateKeyInTimeZone, resolveWorkSchedule } from '../utils/checkInStorage';
-import { shiftDateKey } from '../utils/salesPerformance';
+  resolveWorkSchedule,
+  shiftDateKey,
+} from '../utils/displayFormat';
 
 type StageKey = 'Open' | 'Pending' | 'Closed';
 type ColumnOrderMode = 'open-first' | 'pending-first';
 type GroupByKey = 'none' | 'leadsType' | 'segment' | 'product';
 type DateFilterPreset = 'all' | 'today' | '7d' | '30d' | 'mtd' | 'custom';
 type LeadSortBy = 'priority' | 'date-desc' | 'date-asc' | 'due-asc';
-
-interface LeadEnrichment {
-  photoCount: number;
-  commentCount: number;
-  closedAt: string | null;
-  closedResult: string | null;
-  visitLocation: string | null;
-  hasCoords: boolean;
-}
 
 interface MyLeadsPageProps {
   mode: 'my' | 'downline';
@@ -60,90 +58,6 @@ interface MyLeadsPageProps {
   onOpenLead: (leadId: string) => void;
   onBackToTeam?: () => void;
   onStaffLoaded?: (staff: User) => void;
-}
-
-const RAW_COORD_REGEX = /\(?\s*-?\d{1,2}\.\d{3,}\s*,\s*-?\d{1,3}\.\d{3,}\s*\)?/g;
-
-function parseDateKey(raw?: string | null, timeZone: string = 'Asia/Jakarta'): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  const d = new Date(trimmed);
-  if (Number.isNaN(d.getTime())) return null;
-  return getDateKeyInTimeZone(d, timeZone);
-}
-
-function getOverdueDays(dueDate?: string | null, timeZone: string = 'Asia/Jakarta'): number {
-  const key = parseDateKey(dueDate, timeZone);
-  if (!key) return 0;
-  const due = new Date(`${key}T00:00:00`);
-  const today = new Date(`${getDateKeyInTimeZone(new Date(), timeZone)}T00:00:00`);
-  const diff = Math.floor((today.getTime() - due.getTime()) / (1000 * 60 * 60 * 24));
-  return diff > 0 ? diff : 0;
-}
-
-const GENERIC_LOCATION_LABELS = new Set([
-  'lokasi visit terverifikasi',
-  'lokasi visit terverifikasi (gps)',
-]);
-
-function isGenericLocation(loc?: string | null): boolean {
-  if (!loc) return true;
-  return GENERIC_LOCATION_LABELS.has(loc.trim().toLowerCase());
-}
-
-function sanitizeVisitLocation(loc?: string | null): string | null {
-  if (!loc) return null;
-  const cleaned = loc.replace(RAW_COORD_REGEX, '').replace(/\s{2,}/g, ' ').replace(/^[,\s-]+|[,\s-]+$/g, '').trim();
-  if (!cleaned) return 'Lokasi Visit Terverifikasi';
-  return cleaned;
-}
-
-function resolveBestVisitLocation(lead: Lead, meta?: LeadEnrichment): string | null {
-  const extended = lead as Lead & {
-    locationName?: string | null;
-    visitAddress?: string | null;
-    address?: string | null;
-    visitLocation?: string | null;
-  };
-  const candidates = [
-    extended.lastVisitLocation,
-    meta?.visitLocation,
-    extended.locationName,
-    extended.visitAddress,
-    extended.visitLocation,
-    extended.address,
-  ]
-    .map((c) => sanitizeVisitLocation(c))
-    .filter((c): c is string => Boolean(c));
-
-  const specific = candidates.find((c) => !isGenericLocation(c));
-  if (specific) return specific;
-  if (candidates.length > 0) return candidates[0];
-
-  const hasLeadCoords =
-    lead.lastVisitLat !== null &&
-    lead.lastVisitLat !== undefined &&
-    lead.lastVisitLng !== null &&
-    lead.lastVisitLng !== undefined;
-  if (hasLeadCoords || meta?.hasCoords) return 'Lokasi Visit Terverifikasi';
-  return null;
-}
-
-function normalizeStage(status?: string | null): StageKey {
-  const s = (status || '').trim().toLowerCase();
-  if (s === 'closed') return 'Closed';
-  if (s === 'pending') return 'Pending';
-  return 'Open';
-}
-
-function formatClosedGroupLabel(dateKey: string, todayKey: string, yesterdayKey: string): string {
-  if (dateKey === todayKey) return 'Hari Ini';
-  if (dateKey === yesterdayKey) return 'Kemarin';
-  if (dateKey === '0000-00-00') return 'Tanggal Sebelumnya';
-  const d = new Date(`${dateKey}T00:00:00`);
-  if (Number.isNaN(d.getTime())) return dateKey;
-  return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 const STAGE_META: Record<
@@ -215,6 +129,24 @@ const STAGE_META: Record<
   },
 };
 
+const EMPTY_BOARD: LeadBoardResponse = {
+  columns: {
+    Open: { stage: 'Open', count: 0, subtotalAmount: 0, items: [], groups: [] },
+    Pending: { stage: 'Pending', count: 0, subtotalAmount: 0, items: [], groups: [] },
+    Closed: { stage: 'Closed', count: 0, subtotalAmount: 0, items: [], groups: [] },
+  },
+  quickFilterCounts: { all: 0, followUp: 0, overdue: 0, priority: 0 },
+  summary: {
+    total: 0,
+    totalAmount: 0,
+    overdueCount: 0,
+    activeOpenPendingCount: 0,
+    isPastArchiveDateFilter: false,
+  },
+  availableSources: [],
+  staff: null,
+};
+
 export function MyLeadsPage({
   mode,
   user,
@@ -227,9 +159,7 @@ export function MyLeadsPage({
   onBackToTeam: _onBackToTeam,
   onStaffLoaded,
 }: MyLeadsPageProps) {
-  const [leads, setLeads] = useState<Lead[]>([]);
-  const [master, setMaster] = useState<MasterData | null>(null);
-  const [staff, setStaff] = useState<User | null>(null);
+  const [board, setBoard] = useState<LeadBoardResponse>(EMPTY_BOARD);
   const [rmOptions, setRmOptions] = useState<AssignableRm[]>([]);
   const [loadingRms, setLoadingRms] = useState(false);
   const [reassignTargetLead, setReassignTargetLead] = useState<Lead | null>(null);
@@ -239,6 +169,7 @@ export function MyLeadsPage({
   const [reassignError, setReassignError] = useState('');
   const [reassignNotice, setReassignNotice] = useState('');
   const [bulkReassignOpen, setBulkReassignOpen] = useState(false);
+
   const [quickFilter, setQuickFilter] = useState<MyLeadsQuickFilter>(initialQuickFilter);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [sourceFilter, setSourceFilter] = useState<string>('ALL');
@@ -249,14 +180,24 @@ export function MyLeadsPage({
   const [endDate, setEndDate] = useState<string>('');
   const [sortBy, setSortBy] = useState<LeadSortBy>('priority');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [columnOrder, setColumnOrder] = useState<ColumnOrderMode>('open-first');
   const [filterPanelOpen, setFilterPanelOpen] = useState<boolean>(false);
   const [mobileStage, setMobileStage] = useState<StageKey>('Open');
   const [loading, setLoading] = useState<boolean>(true);
-  const [metaByLeadId, setMetaByLeadId] = useState<Record<string, LeadEnrichment>>({});
-  const [knownSources, setKnownSources] = useState<string[]>([]);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
 
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
+  const onStaffLoadedRef = useRef(onStaffLoaded);
+  onStaffLoadedRef.current = onStaffLoaded;
+
+  const branchTimeZone = useMemo(() => resolveWorkSchedule(user, null).timezone, [user]);
+  const todayKey = useMemo(() => getDateKeyInTimeZone(new Date(), branchTimeZone), [branchTimeZone]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300);
+    return () => window.clearTimeout(t);
+  }, [searchQuery]);
 
   useEffect(() => {
     if (!filterPanelOpen) return;
@@ -277,55 +218,9 @@ export function MyLeadsPage({
     };
   }, [filterPanelOpen]);
 
-  const branchTimeZone = useMemo(
-    () => resolveWorkSchedule(user, master).timezone,
-    [user, master]
-  );
-  const todayKey = useMemo(() => getDateKeyInTimeZone(new Date(), branchTimeZone), [branchTimeZone]);
-  const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
-
-  const orderedStages: StageKey[] = useMemo(
-    () => (columnOrder === 'open-first' ? ['Open', 'Pending', 'Closed'] : ['Pending', 'Open', 'Closed']),
-    [columnOrder]
-  );
-
-  async function load(overrideStatus?: string) {
-    setLoading(true);
-    try {
-      const params = {
-        status: overrideStatus ?? statusFilter,
-      };
-      let fetched: Lead[] = [];
-      if (mode === 'downline' && downlineNik) {
-        const res = await api.downlineLeads(downlineNik, params);
-        setStaff(res.staff);
-        onStaffLoaded?.(res.staff);
-        fetched = res.leads;
-      } else {
-        fetched = await api.myLeads(params);
-      }
-      setLeads(fetched);
-      setKnownSources((prev) => {
-        const next = new Set(prev);
-        for (const l of fetched) {
-          if (l.source && l.source.trim()) next.add(l.source.trim());
-        }
-        return Array.from(next).sort((a, b) => a.localeCompare(b));
-      });
-    } catch (error) {
-      reportApiError(error);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   useEffect(() => {
     setQuickFilter(initialQuickFilter);
   }, [initialQuickFilter]);
-
-  useEffect(() => {
-    api.master().then(setMaster).catch(reportApiError);
-  }, []);
 
   useEffect(() => {
     setStatusFilter('ALL');
@@ -335,14 +230,92 @@ export function MyLeadsPage({
     setEndDate('');
     setSortBy('priority');
     setSearchQuery('');
-    setMetaByLeadId({});
+    setDebouncedSearch('');
     setReassignNotice('');
     setReassignTargetLead(null);
     if (mode === 'downline') {
       setQuickFilter('all');
     }
-    load('ALL');
   }, [mode, downlineNik]);
+
+  // Fetch directly from PostgreSQL-backed GET /api/v1/leads/board with AbortController
+  useEffect(() => {
+    if (mode === 'downline' && !downlineNik) return;
+    const controller = new AbortController();
+    setLoading(true);
+
+    api
+      .leadsBoard(
+        {
+          scope: mode === 'downline' ? 'downline' : 'my',
+          memberId: mode === 'downline' ? downlineNik : undefined,
+          quickFilter,
+          status: statusFilter,
+          source: sourceFilter,
+          search: debouncedSearch || undefined,
+          datePreset,
+          startDate: datePreset === 'custom' && startDate ? startDate : undefined,
+          endDate: datePreset === 'custom' && endDate ? endDate : undefined,
+          groupBy,
+          sort: sortBy,
+        },
+        { signal: controller.signal }
+      )
+      .then((res) => {
+        const safe = res || EMPTY_BOARD;
+        setBoard(safe);
+        if (mode === 'downline' && safe.staff) {
+          onStaffLoadedRef.current?.({
+            userId: safe.staff.userId,
+            username: safe.staff.username || safe.staff.salesAccount,
+            salesAccount: safe.staff.salesAccount,
+            nik: safe.staff.nik,
+            name: safe.staff.name,
+            position: safe.staff.position,
+            unitId: safe.staff.unitId,
+            unitCode: safe.staff.unitCode,
+            unitName: safe.staff.unitName,
+            region: safe.staff.region,
+            role: safe.staff.role,
+            mktCodes: safe.staff.unitCode || safe.staff.salesAccount,
+            attendanceToday: safe.staff.attendanceToday,
+          });
+        }
+      })
+      .catch((error) => {
+        if (!isAbortError(error)) reportApiError(error);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [
+    mode,
+    downlineNik,
+    quickFilter,
+    statusFilter,
+    sourceFilter,
+    debouncedSearch,
+    datePreset,
+    startDate,
+    endDate,
+    groupBy,
+    sortBy,
+    reloadNonce,
+  ]);
+
+  const orderedStages: StageKey[] = useMemo(
+    () => (columnOrder === 'open-first' ? ['Open', 'Pending', 'Closed'] : ['Pending', 'Open', 'Closed']),
+    [columnOrder]
+  );
+
+  const staff: LeadBoardStaff | null = board.staff || null;
+  const columns = board.columns || EMPTY_BOARD.columns;
+  const quickFilterCounts = board.quickFilterCounts || EMPTY_BOARD.quickFilterCounts;
+  const summaryStats = board.summary || EMPTY_BOARD.summary;
+  const knownSources = board.availableSources || [];
+  const isPastArchiveDateFilter = Boolean(summaryStats.isPastArchiveDateFilter);
 
   const canQuickReassign = Boolean(
     mode === 'downline' &&
@@ -351,20 +324,8 @@ export function MyLeadsPage({
       (!user || user.canMonitorTeam || user.role === 'SPV' || user.role === 'HQ')
   );
 
-  const isStaffOnLeave = useMemo(() => {
-    if (!staff) return false;
-    const att = (staff.attendanceToday || '').trim().toLowerCase();
-    return att === 'cuti' || att === 'leave';
-  }, [staff]);
-
-  const activeOpenPendingCount = useMemo(
-    () =>
-      leads.filter((l) => {
-        const s = normalizeStage(l.status);
-        return s === 'Open' || s === 'Pending';
-      }).length,
-    [leads]
-  );
+  const isStaffOnLeave = Boolean(staff?.onLeave);
+  const activeOpenPendingCount = Number(summaryStats.activeOpenPendingCount ?? 0);
 
   useEffect(() => {
     if (!canQuickReassign) {
@@ -379,7 +340,10 @@ export function MyLeadsPage({
         if (active) setRmOptions(list);
       })
       .catch((error) => {
-        if (active) { setRmOptions([]); reportApiError(error); }
+        if (active) {
+          setRmOptions([]);
+          reportApiError(error);
+        }
       })
       .finally(() => {
         if (active) setLoadingRms(false);
@@ -389,15 +353,35 @@ export function MyLeadsPage({
     };
   }, [canQuickReassign]);
 
+  useEffect(() => {
+    onSummaryChange?.(summaryStats.total, summaryStats.totalAmount);
+  }, [summaryStats.total, summaryStats.totalAmount, onSummaryChange]);
+
+  useEffect(() => {
+    if (quickFilter !== 'overdue') return;
+    if ((columns[mobileStage]?.count ?? 0) > 0) return;
+    const firstWithItems = orderedStages.find((st) => (columns[st]?.count ?? 0) > 0);
+    if (firstWithItems) setMobileStage(firstWithItems);
+  }, [quickFilter, columns, mobileStage, orderedStages]);
+
+  useEffect(() => {
+    setCollapsedGroups({});
+  }, [groupBy, mode, downlineNik]);
+
   async function openReassignModal(lead: Lead) {
     try {
       const detail = await api.leadDetail(lead.leadId);
-      if (!detail.canReassign) { window.alert('Anda tidak memiliki akses memindahkan lead ini.'); return; }
+      if (!detail.canReassign) {
+        window.alert('Anda tidak memiliki akses memindahkan lead ini.');
+        return;
+      }
       setReassignTargetLead(detail.lead);
       setReassignRmId('');
       setReassignReason('');
       setReassignError('');
-    } catch (error) { reportApiError(error); }
+    } catch (error) {
+      reportApiError(error);
+    }
   }
 
   function closeReassignModal() {
@@ -428,35 +412,13 @@ export function MyLeadsPage({
       setReassignTargetLead(null);
       setReassignRmId('');
       setReassignReason('');
-      await load();
-    } catch (err: any) {
-      setReassignError(err.message || 'Gagal memindahkan lead ke RM tujuan.');
+      setReloadNonce((n) => n + 1);
+    } catch (err: unknown) {
+      setReassignError(err instanceof Error ? err.message : 'Gagal memindahkan lead ke RM tujuan.');
     } finally {
       setReassignSubmitting(false);
     }
   }
-
-  // Populate enrichment directly from the 36-table lead payload (zero N+1 detail calls)
-  useEffect(() => {
-    const nextMap: Record<string, LeadEnrichment> = {};
-    for (const l of leads) {
-      nextMap[l.leadId] = {
-        photoCount: Number(l.photoCount || 0),
-        commentCount: Number(l.commentCount || 0),
-        closedAt: l.closedAt || null,
-        closedResult: l.closedResult || null,
-        visitLocation: sanitizeVisitLocation(l.lastVisitLocation),
-        hasCoords:
-          l.lastVisitLat !== null &&
-          l.lastVisitLat !== undefined &&
-          l.lastVisitLng !== null &&
-          l.lastVisitLng !== undefined,
-      };
-    }
-    setMetaByLeadId(nextMap);
-  }, [leads]);
-
-  const masterPriorityTokens = useMemo(() => getMasterPriorityTokens(master), [master]);
 
   function handleSelectDatePreset(preset: DateFilterPreset) {
     setDatePreset(preset);
@@ -522,207 +484,6 @@ export function MyLeadsPage({
     }
   }
 
-  const isPastArchiveDateFilter =
-    datePreset === '7d' || datePreset === '30d' || datePreset === 'mtd' || datePreset === 'custom';
-
-  // Date-range filtered leads across ALL Kanban stages (Open, Pending, Closed) & Monitoring mode.
-  // Default view (Semua tanggal / Hari ini): Closed leads (including Closed By System) ONLY appear
-  // on the day they were closed (WIB) so the board stays clean every morning; past Closed leads remain
-  // accessible when the user explicitly selects a past date range (7 Hari, 30 Hari, Bulan Ini, Custom).
-  const dateFilteredLeads = useMemo(() => {
-    const inRange = (dateKey: string | null) => {
-      if (!dateKey) return false;
-      if (startDate && dateKey < startDate) return false;
-      if (endDate && dateKey > endDate) return false;
-      return true;
-    };
-    return leads.filter((l) => {
-      const meta = metaByLeadId[l.leadId];
-      const isClosedStatus = normalizeStage(l.status) === 'Closed';
-      const createdKey = parseDateKey(l.createdAt, branchTimeZone);
-      const dueKey = parseDateKey(l.dueDate, branchTimeZone);
-      const closedKey =
-        parseDateKey(meta?.closedAt || l.closedAt, branchTimeZone) ||
-        (l.actionedToday ? todayKey : null) ||
-        dueKey ||
-        createdKey;
-
-      if (isClosedStatus) {
-        if (!isPastArchiveDateFilter) {
-          return closedKey === todayKey;
-        }
-        return inRange(closedKey);
-      }
-
-      if (!startDate && !endDate) return true;
-      return inRange(createdKey) || inRange(dueKey);
-    });
-  }, [leads, isPastArchiveDateFilter, startDate, endDate, metaByLeadId, todayKey, branchTimeZone]);
-
-  // Quick filter counts (computed after Date Filter so counts always match visible period)
-  // Overdue & Closed By System leads are excluded from active "Perlu Follow Up" queue.
-  const quickFilterCounts = useMemo(() => {
-    let followUp = 0;
-    let overdue = 0;
-    let priority = 0;
-    for (const l of dateFilteredLeads) {
-      const closed = normalizeStage(l.status) === 'Closed';
-      const overdueLead = isLeadOverdue(l, todayKey);
-      if (!closed && !overdueLead && !l.actionedToday) followUp += 1;
-      if (overdueLead) overdue += 1;
-      if (isPriorityCustomer(l, masterPriorityTokens)) priority += 1;
-    }
-    return { all: dateFilteredLeads.length, followUp, overdue, priority };
-  }, [dateFilteredLeads, todayKey, masterPriorityTokens]);
-
-  // Client-side filtering (Date Range + Quick Filter + Search + Source)
-  const filteredLeads = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return dateFilteredLeads.filter((l) => {
-      const closed = normalizeStage(l.status) === 'Closed';
-      const overdueLead = isLeadOverdue(l, todayKey);
-      if (quickFilter === 'follow-up' && (closed || overdueLead || l.actionedToday)) {
-        return false;
-      }
-      if (quickFilter === 'overdue' && !overdueLead) {
-        return false;
-      }
-      if (quickFilter === 'priority' && !isPriorityCustomer(l, masterPriorityTokens)) {
-        return false;
-      }
-      if (sourceFilter !== 'ALL' && (l.source || '').trim().toLowerCase() !== sourceFilter.toLowerCase()) {
-        return false;
-      }
-      if (q) {
-        const haystack = [
-          l.clientName,
-          l.referenceNo,
-          l.product,
-          l.segment,
-          l.leadsType,
-          l.source,
-          l.customerCategory,
-          resolveBestVisitLocation(l, metaByLeadId[l.leadId]) || '',
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [dateFilteredLeads, quickFilter, sourceFilter, searchQuery, metaByLeadId, todayKey, masterPriorityTokens]);
-
-  // Partition into Kanban columns & apply real-time Sort By
-  const columns = useMemo<Record<StageKey, Lead[]>>(() => {
-    const buckets: Record<StageKey, Lead[]> = {
-      Open: [],
-      Pending: [],
-      Closed: [],
-    };
-    for (const l of filteredLeads) {
-      const stage: StageKey = isLeadOverdue(l, todayKey) ? 'Closed' : normalizeStage(l.status);
-      buckets[stage].push(l);
-    }
-
-    const getTimestamp = (lead: Lead, isClosedStage: boolean) => {
-      const meta = metaByLeadId[lead.leadId];
-      const raw = isClosedStage
-        ? meta?.closedAt || lead.closedAt || lead.createdAt || lead.dueDate
-        : lead.createdAt || lead.dueDate;
-      if (!raw) return 0;
-      const ms = new Date(raw).getTime();
-      return Number.isNaN(ms) ? 0 : ms;
-    };
-
-    const makeComparator = (isClosedStage: boolean) => (a: Lead, b: Lead) => {
-      if (sortBy === 'date-desc') {
-        const diff = getTimestamp(b, isClosedStage) - getTimestamp(a, isClosedStage);
-        if (diff !== 0) return diff;
-        return a.clientName.localeCompare(b.clientName, 'id');
-      }
-      if (sortBy === 'date-asc') {
-        const diff = getTimestamp(a, isClosedStage) - getTimestamp(b, isClosedStage);
-        if (diff !== 0) return diff;
-        return a.clientName.localeCompare(b.clientName, 'id');
-      }
-      if (sortBy === 'due-asc') {
-        const da = parseDateKey(a.dueDate, branchTimeZone) || '9999-12-31';
-        const db = parseDateKey(b.dueDate, branchTimeZone) || '9999-12-31';
-        if (da !== db) return da.localeCompare(db);
-        const aScore = getLeadPriorityScore(a, todayKey, masterPriorityTokens);
-        const bScore = getLeadPriorityScore(b, todayKey, masterPriorityTokens);
-        if (aScore !== bScore) return aScore - bScore;
-        return Number(b.amount || 0) - Number(a.amount || 0);
-      }
-      // Default: 'priority' (Muamalat Prioritas & Tenggat)
-      if (isClosedStage) {
-        const diff = getTimestamp(b, true) - getTimestamp(a, true);
-        if (diff !== 0) return diff;
-      }
-      const aScore = getLeadPriorityScore(a, todayKey, masterPriorityTokens);
-      const bScore = getLeadPriorityScore(b, todayKey, masterPriorityTokens);
-      if (aScore !== bScore) return aScore - bScore;
-      const da = a.dueDate || '9999-12-31';
-      const db = b.dueDate || '9999-12-31';
-      if (da !== db) return da.localeCompare(db);
-      return Number(b.amount || 0) - Number(a.amount || 0);
-    };
-
-    buckets.Open.sort(makeComparator(false));
-    buckets.Pending.sort(makeComparator(false));
-    buckets.Closed.sort(makeComparator(true));
-    return buckets;
-  }, [filteredLeads, todayKey, masterPriorityTokens, sortBy, metaByLeadId]);
-
-  // Group Closed column by date (respecting Sort By direction for date groups)
-  const closedDateGroups = useMemo(() => {
-    const map = new Map<string, Lead[]>();
-    for (const l of columns.Closed) {
-      const meta = metaByLeadId[l.leadId];
-      const dateKey =
-        parseDateKey(meta?.closedAt || l.closedAt, branchTimeZone) ||
-        (l.actionedToday ? todayKey : null) ||
-        parseDateKey(l.dueDate, branchTimeZone) ||
-        parseDateKey(l.createdAt, branchTimeZone) ||
-        '0000-00-00';
-      const list = map.get(dateKey) || [];
-      list.push(l);
-      map.set(dateKey, list);
-    }
-    return Array.from(map.entries())
-      .sort(([a], [b]) => (sortBy === 'date-asc' ? a.localeCompare(b) : b.localeCompare(a)))
-      .map(([dateKey, items]) => ({
-        dateKey,
-        label: formatClosedGroupLabel(dateKey, todayKey, yesterdayKey),
-        items,
-      }));
-  }, [columns.Closed, metaByLeadId, todayKey, yesterdayKey, sortBy]);
-
-  // Summary counts for toolbar & mobile dynamic header subtitle
-  const summaryStats = useMemo(() => {
-    let overdueCount = 0;
-    let totalAmount = 0;
-    for (const l of filteredLeads) {
-      totalAmount += Number(l.amount || 0);
-      if (isLeadOverdue(l, todayKey)) overdueCount += 1;
-    }
-    return { total: filteredLeads.length, overdueCount, totalAmount };
-  }, [filteredLeads, todayKey]);
-
-  useEffect(() => {
-    onSummaryChange?.(summaryStats.total, summaryStats.totalAmount);
-  }, [summaryStats.total, summaryStats.totalAmount, onSummaryChange]);
-
-  // On Mobile, when Overdue quick filter is active and current tab is empty, auto-switch to the stage that has Overdue leads (including Closed By System)
-  useEffect(() => {
-    if (quickFilter !== 'overdue') return;
-    if (columns[mobileStage].length > 0) return;
-    const firstWithItems = orderedStages.find((st) => columns[st].length > 0);
-    if (firstWithItems) {
-      setMobileStage(firstWithItems);
-    }
-  }, [quickFilter, columns, mobileStage, orderedStages]);
-
   const advancedFilterCount = useMemo(() => {
     let n = 0;
     if (sortBy !== 'priority') n += 1;
@@ -749,10 +510,6 @@ export function MyLeadsPage({
     }
   }
 
-  useEffect(() => {
-    setCollapsedGroups({});
-  }, [groupBy, mode, downlineNik]);
-
   function toggleGroupCollapse(groupKey: string) {
     setCollapsedGroups((prev) => ({
       ...prev,
@@ -773,23 +530,23 @@ export function MyLeadsPage({
     setEndDate('');
     setSortBy('priority');
     setSearchQuery('');
+    setDebouncedSearch('');
     setFilterPanelOpen(false);
-    load('ALL');
   }
 
   function renderLeadCard(lead: Lead, stage: StageKey) {
     const isClosed = stage === 'Closed';
-    const meta = metaByLeadId[lead.leadId];
-    const isSystemClosed = isClosed && isClosedBySystemLead(lead, meta?.closedResult);
-    const isOverdue = isLeadOverdue(lead, todayKey);
-    const isPriority = isPriorityCustomer(lead, masterPriorityTokens);
-    const overdueDays = !isClosed && isOverdue ? getOverdueDays(lead.dueDate, branchTimeZone) : 0;
-    const cleanLocation = resolveBestVisitLocation(lead, meta);
-    const photoCount = meta?.photoCount ?? 0;
-    const commentCount = meta?.commentCount ?? 0;
-    const closedOutcome = isClosed ? classifyClosedOutcome(lead, meta?.closedResult) : null;
+    const isSystemClosed = Boolean(lead.isClosedBySystem);
+    const isOverdue = Boolean(lead.isOverdue);
+    const isPriority = Boolean(lead.isPriorityCustomer);
+    const overdueDays = Number(lead.overdueDays ?? 0);
+    const cleanLocation = lead.lastVisitLocation || null;
+    const photoCount = Number(lead.photoCount ?? 0);
+    const commentCount = Number(lead.commentCount ?? 0);
+    const outcomeType = (lead.outcomeType || 'neutral').toLowerCase();
+    const outcomeLabel = lead.outcomeLabel || 'Tidak Lanjut';
     const displayDate = isClosed
-      ? meta?.closedAt || lead.closedAt || lead.dueDate || lead.createdAt
+      ? lead.closedAt || lead.dueDate || lead.createdAt
       : lead.dueDate || lead.createdAt;
 
     let statusBadgeEl: React.ReactNode;
@@ -806,26 +563,26 @@ export function MyLeadsPage({
           <span>{overdueDays > 0 ? `Overdue ${overdueDays} hr` : 'Overdue'}</span>
         </span>
       );
-    } else if (isClosed && closedOutcome) {
-      if (closedOutcome.type === 'won') {
+    } else if (isClosed) {
+      if (outcomeType === 'won' || lead.isClosedWon) {
         statusBadgeEl = (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[10.5px] font-semibold text-[#047857] shrink-0 whitespace-nowrap">
             <CheckCircle2 className="w-3 h-3 shrink-0" />
-            <span>{closedOutcome.label}</span>
+            <span>{outcomeLabel}</span>
           </span>
         );
-      } else if (closedOutcome.type === 'lost') {
+      } else if (outcomeType === 'lost') {
         statusBadgeEl = (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-[10.5px] font-semibold text-[#B91C1C] shrink-0 whitespace-nowrap">
             <XCircle className="w-3 h-3 shrink-0" />
-            <span>{closedOutcome.label}</span>
+            <span>{outcomeLabel}</span>
           </span>
         );
       } else {
         statusBadgeEl = (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F3F4F6] border border-[#E5E7EB] text-[10.5px] font-semibold text-[#4B5563] shrink-0 whitespace-nowrap">
             <Ban className="w-3 h-3 shrink-0" />
-            <span>{closedOutcome.label}</span>
+            <span>{outcomeLabel}</span>
           </span>
         );
       }
@@ -865,83 +622,79 @@ export function MyLeadsPage({
           }}
           className="cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B2C91]/25 rounded-md"
         >
-        {/* Row 1: Client Name bold + Status badge on right */}
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="text-[13.5px] font-semibold text-[#111827] group-hover:text-[#5B2C91] transition-colors leading-snug break-words">
-              {lead.clientName}
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="text-[13.5px] font-semibold text-[#111827] group-hover:text-[#5B2C91] transition-colors leading-snug break-words">
+                {lead.clientName}
+              </div>
+              {isPriority && (
+                <div className="mt-1">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#FEF9EC] border border-[#E5C97B] text-[10px] font-semibold text-[#8A5A12]">
+                    <Crown className="w-2.5 h-2.5 text-[#C59B48] shrink-0" />
+                    <span>Muamalat Prioritas</span>
+                  </span>
+                </div>
+              )}
             </div>
-            {isPriority && (
-              <div className="mt-1">
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#FEF9EC] border border-[#E5C97B] text-[10px] font-semibold text-[#8A5A12]">
-                  <Crown className="w-2.5 h-2.5 text-[#C59B48] shrink-0" />
-                  <span>Muamalat Prioritas</span>
-                </span>
+            {statusBadgeEl}
+          </div>
+
+          <div className="mt-2 space-y-1.5 min-w-0">
+            <div className="text-[12px] text-[#4B5563] truncate">
+              {lead.segment ? (
+                <>
+                  <span className="text-[#6B7280]">{lead.segment}</span>
+                  <span className="mx-1.5 text-[#D1D5DB]">·</span>
+                </>
+              ) : null}
+              <span className="font-medium text-[#5B2C91]">{lead.product}</span>
+            </div>
+
+            {cleanLocation && (
+              <div
+                title={cleanLocation}
+                className="flex items-start gap-1.5 text-[11.5px] leading-snug text-[#4B5563] min-w-0"
+              >
+                <MapPin className="w-3.5 h-3.5 text-[#5B2C91] shrink-0 mt-0.5" />
+                <span className="line-clamp-2 break-words">{cleanLocation}</span>
               </div>
             )}
           </div>
-          {statusBadgeEl}
-        </div>
 
-        {/* Row 2: Segment · Product + clean visit location if available */}
-        <div className="mt-2 space-y-1.5 min-w-0">
-          <div className="text-[12px] text-[#4B5563] truncate">
-            {lead.segment ? (
-              <>
-                <span className="text-[#6B7280]">{lead.segment}</span>
-                <span className="mx-1.5 text-[#D1D5DB]">·</span>
-              </>
-            ) : null}
-            <span className="font-medium text-[#5B2C91]">{lead.product}</span>
-          </div>
-
-          {cleanLocation && (
-            <div
-              title={cleanLocation}
-              className="flex items-start gap-1.5 text-[11.5px] leading-snug text-[#4B5563] min-w-0"
-            >
-              <MapPin className="w-3.5 h-3.5 text-[#5B2C91] shrink-0 mt-0.5" />
-              <span className="line-clamp-2 break-words">{cleanLocation}</span>
+          <div className="mt-3 pt-2.5 border-t border-[#F3F4F6] flex items-center justify-between gap-2 text-[11.5px] tabular-nums">
+            <div className="flex items-center gap-2 text-[#6B7280] min-w-0 truncate">
+              {displayDate && (
+                <span
+                  className={`inline-flex items-center gap-1 shrink-0 ${
+                    isOverdue ? 'text-[#DC2626] font-semibold' : ''
+                  }`}
+                >
+                  <Calendar className="w-3 h-3 shrink-0" />
+                  <span>{formatDateID(displayDate)}</span>
+                </span>
+              )}
+              <span className="text-[#D1D5DB]">·</span>
+              <span className="truncate">{lead.referenceNo}</span>
+              {photoCount > 0 && (
+                <span title={`${photoCount} foto`} className="inline-flex items-center gap-0.5 text-[#5B2C91] shrink-0">
+                  <ImageIcon className="w-3 h-3" />
+                  <span>{photoCount}</span>
+                </span>
+              )}
+              {commentCount > 0 && (
+                <span title={`${commentCount} komentar`} className="inline-flex items-center gap-0.5 text-[#9A6B1E] shrink-0">
+                  <MessageSquare className="w-3 h-3" />
+                  <span>{commentCount}</span>
+                </span>
+              )}
             </div>
-          )}
-        </div>
 
-        {/* Row 3: Date + Reference No / Meta icons | Nominal */}
-        <div className="mt-3 pt-2.5 border-t border-[#F3F4F6] flex items-center justify-between gap-2 text-[11.5px] tabular-nums">
-          <div className="flex items-center gap-2 text-[#6B7280] min-w-0 truncate">
-            {displayDate && (
-              <span
-                className={`inline-flex items-center gap-1 shrink-0 ${
-                  isOverdue ? 'text-[#DC2626] font-semibold' : ''
-                }`}
-              >
-                <Calendar className="w-3 h-3 shrink-0" />
-                <span>{formatDateID(displayDate)}</span>
-              </span>
-            )}
-            <span className="text-[#D1D5DB]">·</span>
-            <span className="truncate">{lead.referenceNo}</span>
-            {photoCount > 0 && (
-              <span title={`${photoCount} foto`} className="inline-flex items-center gap-0.5 text-[#5B2C91] shrink-0">
-                <ImageIcon className="w-3 h-3" />
-                <span>{photoCount}</span>
-              </span>
-            )}
-            {commentCount > 0 && (
-              <span title={`${commentCount} komentar`} className="inline-flex items-center gap-0.5 text-[#9A6B1E] shrink-0">
-                <MessageSquare className="w-3 h-3" />
-                <span>{commentCount}</span>
-              </span>
-            )}
+            <span className="text-[13px] font-bold text-[#111827] whitespace-nowrap shrink-0">
+              {formatIDR(lead.amount)}
+            </span>
           </div>
-
-          <span className="text-[13px] font-bold text-[#111827] whitespace-nowrap shrink-0">
-            {formatIDR(lead.amount)}
-          </span>
-        </div>
         </div>
 
-        {/* Supervisor Quick Action: Oper Lead (RM NEVER sees this) */}
         {canQuickReassign && (
           <div className="mt-2.5 pt-2.5 border-t border-[#F3F4F6] flex justify-end">
             <button
@@ -962,7 +715,9 @@ export function MyLeadsPage({
   }
 
   function renderColumnBody(stage: StageKey, isMobileView = false) {
-    const items = columns[stage];
+    const col = columns[stage] || { stage, count: 0, subtotalAmount: 0, items: [], groups: [] };
+    const items = col.items || [];
+    const groups = col.groups || [];
     const meta = STAGE_META[stage];
 
     if (items.length === 0) {
@@ -998,30 +753,17 @@ export function MyLeadsPage({
       );
     }
 
-    // Sub-grouping across ALL columns (Open, Pending, Closed) when user selects Group By (e.g. Jenis Leads / Leads Type)
-    if (groupBy !== 'none') {
-      const subMap = new Map<string, Lead[]>();
-      for (const l of items) {
-        const key = (l[groupBy] || 'Lainnya').trim();
-        const list = subMap.get(key) || [];
-        list.push(l);
-        subMap.set(key, list);
-      }
-      const sortedGroups = Array.from(subMap.entries()).sort((a, b) => {
-        if (b[1].length !== a[1].length) return b[1].length - a[1].length;
-        return a[0].localeCompare(b[0], 'id');
-      });
+    if (groupBy !== 'none' && groups.length > 0) {
       return (
         <div className="space-y-3">
-          {sortedGroups.map(([subLabel, subItems]) => {
-            const groupKey = `${groupBy}::${stage}::${subLabel}`;
-            const isExpanded = !collapsedGroups[groupKey];
+          {groups.map((grp) => {
+            const isExpanded = !collapsedGroups[grp.key];
             return (
-              <div key={groupKey}>
+              <div key={grp.key}>
                 <button
                   type="button"
                   aria-expanded={isExpanded}
-                  onClick={() => toggleGroupCollapse(groupKey)}
+                  onClick={() => toggleGroupCollapse(grp.key)}
                   className={`w-full min-h-[40px] lg:min-h-0 flex items-center justify-between gap-2 px-3 py-2 lg:px-2.5 lg:py-1.5 rounded-lg border text-left transition-all cursor-pointer hover:brightness-[0.97] focus:outline-none focus:ring-2 focus:ring-[#5B2C91]/25 ${meta.groupHeaderClass}`}
                 >
                   <span className="flex items-center gap-1.5 min-w-0">
@@ -1031,18 +773,18 @@ export function MyLeadsPage({
                       <ChevronRight className="w-4 h-4 lg:w-3.5 lg:h-3.5 shrink-0" aria-hidden="true" />
                     )}
                     <span className="text-[11.5px] lg:text-[11px] font-bold uppercase tracking-wide truncate">
-                      {subLabel}
+                      {grp.label}
                     </span>
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums shrink-0 ${meta.groupBadgeClass}`}
                   >
-                    {subItems.length} {subItems.length === 1 ? 'lead' : 'leads'}
+                    {grp.count} {grp.count === 1 ? 'lead' : 'leads'}
                   </span>
                 </button>
                 {isExpanded && (
                   <div className="mt-2.5 space-y-2.5">
-                    {subItems.map((lead) => renderLeadCard(lead, stage))}
+                    {grp.items.map((lead) => renderLeadCard(lead, stage))}
                   </div>
                 )}
               </div>
@@ -1052,18 +794,17 @@ export function MyLeadsPage({
       );
     }
 
-    // Closed column is grouped by date (Hari Ini, Kemarin, earlier dates) when Group By = Tahap Kanban
-    if (stage === 'Closed') {
+    if (stage === 'Closed' && groups.length > 0) {
       return (
         <div className="space-y-4">
-          {closedDateGroups.map((group) => (
-            <div key={group.dateKey} className="space-y-2.5">
+          {groups.map((group) => (
+            <div key={group.key} className="space-y-2.5">
               <div className="flex items-center justify-between gap-2 px-0.5">
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#065F46]/80">
                   <Calendar className="w-3 h-3 text-[#059669]" />
                   <span>{group.label}</span>
                 </span>
-                <span className="text-[11px] font-semibold text-[#065F46]/80 tabular-nums">{group.items.length}</span>
+                <span className="text-[11px] font-semibold text-[#065F46]/80 tabular-nums">{group.count}</span>
               </div>
               <div className="space-y-2.5">{group.items.map((lead) => renderLeadCard(lead, 'Closed'))}</div>
             </div>
@@ -1077,23 +818,12 @@ export function MyLeadsPage({
 
   function renderColumnHeader(stage: StageKey, compact?: boolean) {
     const meta = STAGE_META[stage];
-    const items = columns[stage];
+    const col = columns[stage] || { stage, count: 0, subtotalAmount: 0, items: [], groups: [] };
     const headerLabel =
       stage === 'Closed' ? (isPastArchiveDateFilter ? 'Closed' : 'Closed hari ini') : meta.label;
-    const stageAmount =
-      stage === 'Closed'
-        ? items.reduce((sum, l) => {
-            const outcome = classifyClosedOutcome(l, metaByLeadId[l.leadId]?.closedResult);
-            return outcome.isWon ? sum + Number(l.amount || 0) : sum;
-          }, 0)
-        : items.reduce((sum, l) => sum + Number(l.amount || 0), 0);
 
     return (
-      <div
-        className={`${meta.headerClass} ${
-          compact ? 'px-3.5 py-2.5' : 'px-4 py-3'
-        }`}
-      >
+      <div className={`${meta.headerClass} ${compact ? 'px-3.5 py-2.5' : 'px-4 py-3'}`}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${meta.dotClass}`} />
@@ -1101,13 +831,13 @@ export function MyLeadsPage({
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums shrink-0 ${meta.counterClass}`}
             >
-              {items.length}
+              {col.count}
             </span>
           </div>
 
-          {items.length > 0 && (
+          {col.count > 0 && (
             <span className={`text-[11.5px] font-semibold tabular-nums truncate ${meta.amountClass}`}>
-              {formatIDR(stageAmount)}
+              {formatIDR(col.subtotalAmount)}
             </span>
           )}
         </div>
@@ -1122,7 +852,6 @@ export function MyLeadsPage({
 
   return (
     <div className="space-y-3.5 lg:space-y-4 min-w-0">
-      {/* 1. RINGKASAN MODE PANTAU: Desktop (tanpa judul/tombol kembali duplikat — sudah di header top bar) */}
       {mode === 'downline' && (
         <div className="hidden lg:flex lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 min-w-0 text-[13px] text-[#6B7280] tabular-nums">
@@ -1162,7 +891,6 @@ export function MyLeadsPage({
         </div>
       )}
 
-      {/* Mobile downline bulk-reassign action ONLY when RM is on leave (no duplicate code badge or Kembali button) */}
       {mode === 'downline' && canQuickReassign && isStaffOnLeave && staff && (
         <div className="lg:hidden flex flex-col gap-2">
           <div className="flex items-center gap-1.5">
@@ -1199,9 +927,7 @@ export function MyLeadsPage({
         </div>
       )}
 
-      {/* 2. KONTROL PENCARIAN & FILTER */}
       <div className="space-y-2.5">
-        {/* MOBILE (< lg): Row 1 = Search + Filter Icon Button; Row 2 = 2 non-truncating chips (Group by & Tanggal) */}
         <div className="lg:hidden space-y-2">
           <div className="flex items-center gap-2">
             <div className="relative flex-1 min-w-0">
@@ -1317,9 +1043,7 @@ export function MyLeadsPage({
           </div>
         </div>
 
-        {/* DESKTOP (lg+): Unchanged single-row Search + Group By + Date + Filter Popover */}
         <div className="hidden lg:flex items-center gap-2">
-          {/* Search Input flex-1 */}
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -1341,7 +1065,6 @@ export function MyLeadsPage({
             )}
           </div>
 
-          {/* Right compact controls: Group By dropdown + Date dropdown + Filter popover trigger */}
           <div className="flex items-center gap-2 shrink-0">
             <div className="relative min-w-0">
               <Layers className="w-3.5 h-3.5 text-[#5B2C91] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1402,7 +1125,6 @@ export function MyLeadsPage({
                 )}
               </button>
 
-              {/* Desktop Filter & Sort Popover Panel */}
               {filterPanelOpen && (
                 <div
                   id="myleads-filter-popover"
@@ -1456,7 +1178,6 @@ export function MyLeadsPage({
                           if (next === 'Open' || next === 'Pending' || next === 'Closed') {
                             setMobileStage(next);
                           }
-                          load(next);
                         }}
                         className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
                       >
@@ -1552,7 +1273,6 @@ export function MyLeadsPage({
           </div>
         </div>
 
-        {/* Custom Date Range Strip (HANYA muncul saat Custom dipilih) */}
         {datePreset === 'custom' && (
           <div className="bg-white border border-[#E5E7EB] rounded-lg px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5">
@@ -1594,7 +1314,6 @@ export function MyLeadsPage({
         )}
       </div>
 
-      {/* 3. 1 BARIS TAB UNDERLINE TENANG: Semua | Perlu follow up | Overdue (merah) | Prioritas (Mobile: 1 horizontal scrollable line) */}
       <div className="border-b border-[#E5E7EB] flex items-center justify-between gap-3 min-w-0">
         <div
           role="tablist"
@@ -1656,14 +1375,12 @@ export function MyLeadsPage({
         )}
       </div>
 
-      {/* 4. PAPAN KANBAN 3 KOLOM BERSIH (Open | Pending | Closed) */}
       {loading ? (
         <div className="bg-white border border-[#E5E7EB] rounded-xl p-10 text-center text-[13px] text-[#6B7280]">
           Memuat papan Kanban leads...
         </div>
       ) : (
         <>
-          {/* DESKTOP (lg+): 3-Column Tinted Horizontal Kanban Board */}
           <div className="hidden lg:grid lg:grid-cols-3 gap-3.5 items-stretch">
             {orderedStages.map((stage) => {
               const meta = STAGE_META[stage];
@@ -1679,7 +1396,6 @@ export function MyLeadsPage({
             })}
           </div>
 
-          {/* MOBILE (< lg, 360px/412px): Segmented Control + Clean Card List (no repeated stage header) */}
           <div className="lg:hidden space-y-3 pb-20">
             <div
               role="tablist"
@@ -1689,7 +1405,7 @@ export function MyLeadsPage({
               {orderedStages.map((stage) => {
                 const isActive = mobileStage === stage;
                 const meta = STAGE_META[stage];
-                const count = columns[stage].length;
+                const count = columns[stage]?.count ?? 0;
                 return (
                   <button
                     key={stage}
@@ -1722,7 +1438,6 @@ export function MyLeadsPage({
         </>
       )}
 
-      {/* Mobile Floating Action Button (FAB) Lead baru */}
       {mode === 'my' && (
         <button
           type="button"
@@ -1734,7 +1449,6 @@ export function MyLeadsPage({
         </button>
       )}
 
-      {/* Mobile Filter Bottom Sheet (< lg) */}
       {filterPanelOpen && (
         <div
           id="myleads-filter-bottom-sheet"
@@ -1743,10 +1457,7 @@ export function MyLeadsPage({
           aria-label="Filter dan Urutkan Leads"
           className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end"
         >
-          <div
-            className="fixed inset-0 bg-black/45"
-            onClick={() => setFilterPanelOpen(false)}
-          />
+          <div className="fixed inset-0 bg-black/45" onClick={() => setFilterPanelOpen(false)} />
           <div className="relative z-10 bg-white rounded-t-2xl shadow-2xl max-h-[85dvh] flex flex-col overflow-hidden">
             <div className="flex justify-center pt-2.5 pb-1 shrink-0">
               <span className="w-10 h-1 rounded-full bg-[#D1D5DB]" />
@@ -1800,7 +1511,6 @@ export function MyLeadsPage({
                       if (next === 'Open' || next === 'Pending' || next === 'Closed') {
                         setMobileStage(next);
                       }
-                      load(next);
                     }}
                     className="w-full h-[42px] px-2.5 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
                   >
@@ -1894,7 +1604,7 @@ export function MyLeadsPage({
           </div>
         </div>
       )}
-      {/* Quick Reassign Lead Modal (Supervisor/BM only) */}
+
       {canQuickReassign && reassignTargetLead && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
@@ -2009,7 +1719,7 @@ export function MyLeadsPage({
           </form>
         </div>
       )}
-      {/* Bulk Reassign Modal (Supervisor/BM/HQ when RM is on leave) */}
+
       {canQuickReassign && isStaffOnLeave && staff && bulkReassignOpen && (
         <BulkReassignModal
           sourceRm={{
@@ -2021,10 +1731,10 @@ export function MyLeadsPage({
             activeCount: activeOpenPendingCount,
           }}
           onClose={() => setBulkReassignOpen(false)}
-          onSuccess={async (message) => {
+          onSuccess={(message) => {
             setBulkReassignOpen(false);
             setReassignNotice(message);
-            await load();
+            setReloadNonce((n) => n + 1);
           }}
         />
       )}

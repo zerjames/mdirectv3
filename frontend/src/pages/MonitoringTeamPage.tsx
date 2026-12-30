@@ -13,65 +13,36 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { api, TeamMember, User, reportApiError } from '../api';
-import { BulkReassignModal, BulkReassignSourceRm } from '../components/BulkReassignModal';
-import { getWibDateKey } from '../utils/checkInStorage';
 import {
-  CALL_TARGET_PER_DAY,
-  VISIT_TARGET_PER_DAY,
-  EvaluatedTeamMember,
-  PerformanceFilterKey,
-  TrafficLightStatus,
-  TRAFFIC_LIGHT_STYLES,
+  api,
+  isAbortError,
+  MonitoringTeamResponse,
+  reportApiError,
+  TeamMember,
+} from '../api';
+import { BulkReassignModal, BulkReassignSourceRm } from '../components/BulkReassignModal';
+import {
   diffDaysInclusive,
-  evaluateMemberPerformance,
-  formatAvgID,
+  formatDecimalID,
   formatRangeShortID,
+  getDateKeyInTimeZone,
   getMetricColorClasses,
-  normalizeAttendanceInfo,
+  PERFORMANCE_STATUS_LABELS,
+  PerformanceFilterKey,
   shiftDateKey,
-  sortEvaluatedMembers,
-} from '../utils/salesPerformance';
+  TRAFFIC_LIGHT_STYLES,
+  TrafficLightStatus,
+} from '../utils/displayFormat';
 
 type DateRangePreset = '7d' | '14d' | '30d' | 'mtd' | 'custom';
 
-interface BranchOption {
-  id: string;
-  label: string;
-}
-
-interface BranchHeadSummary {
-  head: TeamMember;
-  unitKey: string;
-  unitName: string;
-  attendanceDisplay: string;
-  attendanceTone: 'wfo' | 'wfh' | 'cuti' | 'missing';
-  rms: EvaluatedTeamMember[];
-  rmCount: number;
-  redCount: number;
-  yellowCount: number;
-  greenCount: number;
-  cutiCount: number;
-  totalLeads: number;
-  totalActiveLeads: number;
-  totalClosedTotal: number;
-  totalClosedWon: number;
-  totalClosedLost: number;
-}
-
-const PERFORMANCE_STATUS_LABELS: Record<TrafficLightStatus, string> = {
-  RED: 'Di bawah target',
-  YELLOW: 'Mendekati',
-  GREEN: 'Tercapai',
-  CUTI: 'Cuti',
-};
-
-function getStatusReasonText(item: EvaluatedTeamMember): string {
-  if (item.status === 'CUTI') {
+function getStatusReasonText(m: TeamMember): string {
+  const status = (m.performanceStatus || 'RED') as TrafficLightStatus;
+  if (status === 'CUTI' || m.onLeave) {
     return 'Cuti: cuti resmi, dikecualikan dari target harian';
   }
-  const label = PERFORMANCE_STATUS_LABELS[item.status];
-  return `${label}: ${item.sublabel.toLowerCase()}`;
+  const label = PERFORMANCE_STATUS_LABELS[status] || status;
+  return `${label}: ${(m.sublabel || '').toLowerCase()}`;
 }
 
 export function MonitoringTeamPage({
@@ -85,17 +56,19 @@ export function MonitoringTeamPage({
   onSelectedHeadChange?: (headUserId: string | null) => void;
   onOpenTeamReport?: () => void;
 }) {
-  const todayKey = useMemo(() => getWibDateKey(new Date()), []);
+  const todayKey = useMemo(() => getDateKeyInTimeZone(new Date(), 'Asia/Jakarta'), []);
 
   const [datePreset, setDatePreset] = useState<DateRangePreset>('7d');
-  const [startDate, setStartDate] = useState<string>(() => shiftDateKey(getWibDateKey(new Date()), -6));
-  const [endDate, setEndDate] = useState<string>(() => getWibDateKey(new Date()));
+  const [startDate, setStartDate] = useState<string>(() =>
+    shiftDateKey(getDateKeyInTimeZone(new Date(), 'Asia/Jakarta'), -6)
+  );
+  const [endDate, setEndDate] = useState<string>(() => getDateKeyInTimeZone(new Date(), 'Asia/Jakarta'));
 
   const [statusFilter, setStatusFilter] = useState<PerformanceFilterKey>('ALL');
   const [selectedBranch, setSelectedBranch] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
 
-  // HQ 2-level drill-down state: null = Level 1 (Daftar Kepala Cabang), userId = Level 2 (Tim Sales di bawah BM)
   const [selectedHeadUserId, setSelectedHeadUserId] = useState<string | null>(
     initialSelectedHeadUserId || null
   );
@@ -104,10 +77,12 @@ export function MonitoringTeamPage({
     setSelectedHeadUserId(initialSelectedHeadUserId || null);
   }, [initialSelectedHeadUserId]);
 
-  const [spv, setSpv] = useState<User | null>(null);
-  const [members, setMembers] = useState<TeamMember[]>([]);
-  const [callTarget, setCallTarget] = useState<number>(CALL_TARGET_PER_DAY);
-  const [visitTarget, setVisitTarget] = useState<number>(VISIT_TARGET_PER_DAY);
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300);
+    return () => window.clearTimeout(t);
+  }, [searchQuery]);
+
+  const [data, setData] = useState<MonitoringTeamResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -117,37 +92,41 @@ export function MonitoringTeamPage({
   const [bulkNotice, setBulkNotice] = useState<string>('');
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     setErrorMessage(null);
-    if (members.length === 0) setLoading(true);
+    if (!data) setLoading(true);
     else setRefreshing(true);
 
     api
-      .monitoringTeam({ startDate, endDate })
+      .monitoringTeam(
+        {
+          startDate,
+          endDate,
+          status: statusFilter,
+          branchId: selectedBranch !== 'ALL' ? selectedBranch : undefined,
+          search: debouncedSearch || undefined,
+          headUserId: selectedHeadUserId || undefined,
+        },
+        { signal: controller.signal }
+      )
       .then((res) => {
-        if (cancelled) return;
-        setSpv(res.supervisor);
-        setMembers(res.members || []);
-        if (res.callTargetPerDay) setCallTarget(res.callTargetPerDay);
-        if (res.visitTargetPerDay) setVisitTarget(res.visitTargetPerDay);
+        setData(res);
       })
       .catch((err) => {
-        if (!cancelled) {
+        if (!isAbortError(err)) {
           setErrorMessage(err instanceof Error ? err.message : 'Gagal memuat data tim.');
           reportApiError(err);
         }
       })
       .finally(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setLoading(false);
           setRefreshing(false);
         }
       });
 
-    return () => {
-      cancelled = true;
-    };
-  }, [startDate, endDate, reloadNonce]);
+    return () => controller.abort();
+  }, [startDate, endDate, statusFilter, selectedBranch, debouncedSearch, selectedHeadUserId, reloadNonce]);
 
   function handleSelectPreset(preset: DateRangePreset) {
     setDatePreset(preset);
@@ -201,186 +180,20 @@ export function MonitoringTeamPage({
     }
   }
 
-  const rangeDays = useMemo(() => diffDaysInclusive(startDate, endDate), [startDate, endDate]);
+  const spv = data?.supervisor || null;
+  const visibleRms = data?.members || [];
+  const visibleHeads = data?.branchHeads || [];
+  const activeBranchHead = data?.activeBranchHead || null;
+  const isHqDrillDown = Boolean(data?.isHqDrillDown);
+  const isHqLevel1 = isHqDrillDown && !activeBranchHead;
+  const branchOptions = data?.branchOptions || [];
+  const showBranchFilter = !isHqDrillDown && branchOptions.length > 1;
+  const callTarget = data?.callTargetPerDay ?? 10;
+  const visitTarget = data?.visitTargetPerDay ?? 2;
+  const rangeDays = data?.rangeDays ?? diffDaysInclusive(startDate, endDate);
   const shortRangeLabel = useMemo(() => formatRangeShortID(startDate, endDate), [startDate, endDate]);
 
-  // Evaluate and sort strictly Merah -> Kuning -> Hijau -> Cuti
-  const evaluatedAll = useMemo<EvaluatedTeamMember[]>(() => {
-    return sortEvaluatedMembers(
-      members.map((m) => evaluateMemberPerformance(m, callTarget, visitTarget))
-    );
-  }, [members, callTarget, visitTarget]);
-
-  // HQ 2-level drill-down applies when logged in as HQ and there is at least one Kepala Cabang / BM (role === 'SPV')
-  const spvHeads = useMemo(() => members.filter((m) => m.role === 'SPV'), [members]);
-  const isHqDrillDown = spv?.role === 'HQ' && spvHeads.length > 0;
-
-  // Build Level 1 Branch Head summaries for HQ
-  const branchHeadSummaries = useMemo<BranchHeadSummary[]>(() => {
-    if (!isHqDrillDown) return [];
-
-    const rmsAll = evaluatedAll.filter((item) => item.member.role === 'RM');
-
-    const summaries: BranchHeadSummary[] = spvHeads.map((head) => {
-      const unitKey = head.unitId || head.unitCode || head.unitName || head.userId;
-      const unitName = head.unitName || head.mktCodes || head.unitCode || 'Cabang';
-      const att = normalizeAttendanceInfo(head.attendanceToday, Boolean(head.onLeave));
-
-      const rms = sortEvaluatedMembers(
-        rmsAll.filter((item) => {
-          const m = item.member;
-          if (head.unitId && m.unitId) return m.unitId === head.unitId;
-          if (head.unitCode && m.unitCode) return m.unitCode === head.unitCode;
-          return (m.unitName || m.mktCodes) === unitName;
-        })
-      );
-
-      let redCount = 0;
-      let yellowCount = 0;
-      let greenCount = 0;
-      let cutiCount = 0;
-      let totalLeads = 0;
-      let totalActiveLeads = 0;
-      let totalClosedTotal = 0;
-      let totalClosedWon = 0;
-      let totalClosedLost = 0;
-
-      for (const r of rms) {
-        if (r.status === 'RED') redCount += 1;
-        else if (r.status === 'YELLOW') yellowCount += 1;
-        else if (r.status === 'GREEN') greenCount += 1;
-        else cutiCount += 1;
-        const mActive = Number(r.member.activeLeads ?? r.member.activeCount ?? 0);
-        const mClosedTotal = Number(r.member.closedTotal ?? r.member.closedCount ?? 0);
-        const mTotal = Number(r.member.totalLeads ?? mActive + mClosedTotal);
-        const mClosedWon = Math.min(Number(r.member.closedWon ?? r.closedWonCount ?? 0), mClosedTotal);
-        const mClosedLost = Number(r.member.closedLost ?? Math.max(0, mClosedTotal - mClosedWon));
-        totalLeads += mTotal;
-        totalActiveLeads += mActive;
-        totalClosedTotal += mClosedTotal;
-        totalClosedWon += mClosedWon;
-        totalClosedLost += mClosedLost;
-      }
-
-      return {
-        head,
-        unitKey,
-        unitName,
-        attendanceDisplay: att.label,
-        attendanceTone: att.tone,
-        rms,
-        rmCount: rms.length,
-        redCount,
-        yellowCount,
-        greenCount,
-        cutiCount,
-        totalLeads,
-        totalActiveLeads,
-        totalClosedTotal,
-        totalClosedWon,
-        totalClosedLost,
-      };
-    });
-
-    return summaries.sort((a, b) => {
-      if (b.redCount !== a.redCount) return b.redCount - a.redCount;
-      if (b.yellowCount !== a.yellowCount) return b.yellowCount - a.yellowCount;
-      return a.head.name.localeCompare(b.head.name, 'id');
-    });
-  }, [isHqDrillDown, spvHeads, evaluatedAll]);
-
-  const activeBranchHead = useMemo(
-    () => branchHeadSummaries.find((b) => b.head.userId === selectedHeadUserId) || null,
-    [branchHeadSummaries, selectedHeadUserId]
-  );
-
-  // Level 1 active when HQ and no Kepala Cabang selected
-  const isHqLevel1 = isHqDrillDown && !activeBranchHead;
-
-  // RMs to display in RM mode (either SPV/BM direct subordinates OR HQ Level 2 under selected Kepala Cabang)
-  const scopedRms = useMemo<EvaluatedTeamMember[]>(() => {
-    if (isHqDrillDown && activeBranchHead) {
-      return activeBranchHead.rms;
-    }
-    return evaluatedAll;
-  }, [isHqDrillDown, activeBranchHead, evaluatedAll]);
-
-  // Branch dropdown options (only for non-HQ multi-branch regional supervisors)
-  const branchOptions = useMemo<BranchOption[]>(() => {
-    if (isHqDrillDown) return [];
-    const seen = new Map<string, BranchOption>();
-    for (const item of scopedRms) {
-      const m = item.member;
-      const unitKey = m.unitId || m.unitCode || m.unitName || '';
-      if (!unitKey || seen.has(unitKey)) continue;
-      seen.set(unitKey, {
-        id: unitKey,
-        label: m.unitName || m.mktCodes || m.unitCode || 'Cabang',
-      });
-    }
-    return Array.from(seen.values()).sort((a, b) => a.label.localeCompare(b.label, 'id'));
-  }, [isHqDrillDown, scopedRms]);
-
-  const showBranchFilter = !isHqDrillDown && branchOptions.length > 1;
-
-  // Level 1 filtered branch heads (Search first for dynamic tab counts)
-  const baseFilteredHeads = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return branchHeadSummaries;
-    return branchHeadSummaries.filter((b) => {
-      const hay = `${b.head.name} ${b.head.salesAccount} ${b.head.nik} ${b.unitName} ${b.head.position}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [branchHeadSummaries, searchQuery]);
-
-  const headStatusCounts = useMemo(() => {
-    const counts = { ALL: baseFilteredHeads.length, RED: 0, YELLOW: 0, GREEN: 0, CUTI: 0 };
-    for (const b of baseFilteredHeads) {
-      if (b.redCount > 0) counts.RED += 1;
-      if (b.yellowCount > 0) counts.YELLOW += 1;
-      if (b.greenCount > 0) counts.GREEN += 1;
-      if (b.cutiCount > 0) counts.CUTI += 1;
-    }
-    return counts;
-  }, [baseFilteredHeads]);
-
-  const visibleHeads = useMemo(() => {
-    if (statusFilter === 'ALL') return baseFilteredHeads;
-    if (statusFilter === 'RED') return baseFilteredHeads.filter((b) => b.redCount > 0);
-    if (statusFilter === 'YELLOW') return baseFilteredHeads.filter((b) => b.yellowCount > 0);
-    if (statusFilter === 'GREEN') return baseFilteredHeads.filter((b) => b.greenCount > 0);
-    return baseFilteredHeads.filter((b) => b.cutiCount > 0);
-  }, [baseFilteredHeads, statusFilter]);
-
-  // RM mode filtered members (Branch + Search first for dynamic tab counts)
-  const baseFilteredRms = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return scopedRms.filter((item) => {
-      const m = item.member;
-      if (selectedBranch !== 'ALL') {
-        const unitKey = m.unitId || m.unitCode || m.unitName || '';
-        if (unitKey !== selectedBranch) return false;
-      }
-      if (q) {
-        const hay = `${m.name} ${m.salesAccount} ${m.nik} ${m.username || ''} ${m.unitName || ''} ${m.position}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [scopedRms, selectedBranch, searchQuery]);
-
-  const rmStatusCounts = useMemo(() => {
-    const counts = { ALL: baseFilteredRms.length, RED: 0, YELLOW: 0, GREEN: 0, CUTI: 0 };
-    for (const item of baseFilteredRms) counts[item.status] += 1;
-    return counts;
-  }, [baseFilteredRms]);
-
-  const visibleRms = useMemo(() => {
-    if (statusFilter === 'ALL') return baseFilteredRms;
-    return baseFilteredRms.filter((item) => item.status === statusFilter);
-  }, [baseFilteredRms, statusFilter]);
-
-  const activeCounts = isHqLevel1 ? headStatusCounts : rmStatusCounts;
+  const activeCounts = data?.statusCounts || { ALL: 0, RED: 0, YELLOW: 0, GREEN: 0, CUTI: 0 };
 
   const statusTabs: {
     key: PerformanceFilterKey;
@@ -416,7 +229,6 @@ export function MonitoringTeamPage({
     }
   }
 
-  // Branch / unit header shown once above the table
   const currentBranchHeading = useMemo(() => {
     if (isHqLevel1) return spv?.unitName || 'Kantor Pusat';
     if (activeBranchHead) return activeBranchHead.unitName;
@@ -424,8 +236,8 @@ export function MonitoringTeamPage({
       const found = branchOptions.find((b) => b.id === selectedBranch);
       if (found) return found.label;
     }
-    return spv?.unitName || scopedRms[0]?.member.unitName || 'Bank Muamalat';
-  }, [isHqLevel1, activeBranchHead, selectedBranch, branchOptions, spv?.unitName, scopedRms]);
+    return spv?.unitName || visibleRms[0]?.unitName || 'Bank Muamalat';
+  }, [isHqLevel1, activeBranchHead, selectedBranch, branchOptions, spv?.unitName, visibleRms]);
 
   return (
     <div className="space-y-3 min-w-0">
@@ -446,11 +258,8 @@ export function MonitoringTeamPage({
         </div>
       )}
 
-      {/* SINGLE CLEAN WHITE CARD: Header + Toolbar + Table/Cards */}
       <section className="bg-white border border-[#E5E7EB] rounded-xl overflow-hidden">
-        {/* Top Area inside Card: Context Heading + Toolbar + Optional Custom Dates */}
         <div className="px-4 sm:px-5 py-4 border-b border-[#E5E7EB] space-y-3">
-          {/* Context Line: HQ Back Button (Level 2) + Single Branch Name Above Table */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               {isHqDrillDown && activeBranchHead && (
@@ -484,10 +293,8 @@ export function MonitoringTeamPage({
             </div>
           </div>
 
-          {/* Toolbar Row: Search + Date Range Dropdown (+ optional Branch dropdown) + Secondary Team Leads Report */}
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
             <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-1 min-w-0">
-              {/* Search Name / NIK */}
               <div className="relative flex-1 sm:max-w-[280px] min-w-0">
                 <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
@@ -510,7 +317,6 @@ export function MonitoringTeamPage({
                 )}
               </div>
 
-              {/* Optional Multi-Branch Filter (non-HQ regional supervisors only) */}
               {showBranchFilter && (
                 <div className="relative sm:w-[200px] min-w-0">
                   <Building2 className="w-3.5 h-3.5 text-[#6B7280] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -531,7 +337,6 @@ export function MonitoringTeamPage({
                 </div>
               )}
 
-              {/* Date Range Dropdown (7d, 14d, 30d, Bulan Ini, Custom) */}
               <div className="relative sm:w-[168px] shrink-0">
                 <Calendar className="w-3.5 h-3.5 text-[#6B7280] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <select
@@ -549,7 +354,6 @@ export function MonitoringTeamPage({
                 <ChevronDown className="w-3.5 h-3.5 text-[#6B7280] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
 
-              {/* Status Filter Dropdown (Desktop: sejajar di kanan filter tanggal; Mobile: di bawah filter tanggal) */}
               <div className="relative w-full sm:w-auto sm:min-w-[205px] shrink-0">
                 <select
                   aria-label="Filter status performa"
@@ -567,7 +371,6 @@ export function MonitoringTeamPage({
               </div>
             </div>
 
-            {/* Primary Solid Purple Button: Team Leads Report */}
             <button
               type="button"
               disabled={downloading}
@@ -579,7 +382,6 @@ export function MonitoringTeamPage({
             </button>
           </div>
 
-          {/* Custom Date Inputs (ONLY visible when datePreset === 'custom') */}
           {datePreset === 'custom' && (
             <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 pt-0.5">
               <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
@@ -612,12 +414,11 @@ export function MonitoringTeamPage({
           )}
         </div>
 
-        {/* Content Body: Loading / Error / Empty / HQ Level 1 / RM View */}
         {loading ? (
           <div className="py-10 px-4 text-center text-[13px] text-[#6B7280]">
             Memuat data performa tim...
           </div>
-        ) : errorMessage && members.length === 0 ? (
+        ) : errorMessage && !data ? (
           <div className="py-10 px-4 text-center space-y-2.5">
             <p className="text-[13.5px] font-medium text-[#DC2626]">{errorMessage}</p>
             <button
@@ -629,7 +430,6 @@ export function MonitoringTeamPage({
             </button>
           </div>
         ) : isHqLevel1 ? (
-          /* ================= HQ LEVEL 1: DAFTAR KEPALA CABANG / BM ================= */
           visibleHeads.length === 0 ? (
             <div className="py-10 px-4 text-center space-y-2.5">
               <p className="text-[13.5px] font-medium text-[#4B5563]">
@@ -648,7 +448,6 @@ export function MonitoringTeamPage({
             </div>
           ) : (
             <>
-              {/* Desktop 1440px: Clickable Branch Head Rows */}
               <div className="hidden lg:block overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
@@ -744,7 +543,6 @@ export function MonitoringTeamPage({
                 </table>
               </div>
 
-              {/* Mobile 412px: Stacked Clickable Branch Head Cards */}
               <div className="lg:hidden divide-y divide-[#F3F4F6]">
                 {visibleHeads.map((b) => (
                   <div
@@ -805,7 +603,7 @@ export function MonitoringTeamPage({
               </div>
             </>
           )
-        ) : scopedRms.length === 0 ? (
+        ) : activeCounts.ALL === 0 && !debouncedSearch && selectedBranch === 'ALL' && statusFilter === 'ALL' ? (
           <div className="py-10 px-4 text-center text-[13px] text-[#6B7280]">
             Belum ada data sales/RM dalam cakupan posisi/unit ini.
           </div>
@@ -829,9 +627,7 @@ export function MonitoringTeamPage({
             </button>
           </div>
         ) : (
-          /* ================= RM VIEW (SPV/BM LANGSUNG ATAU HQ LEVEL 2) ================= */
           <>
-            {/* DESKTOP 1440px: CLEAN CLICKABLE TABLE (NO Status col, NO Action col, NO Progress Bars) */}
             <div className="hidden lg:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
@@ -845,17 +641,13 @@ export function MonitoringTeamPage({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F3F4F6]">
-                  {visibleRms.map((item) => {
-                    const m = item.member;
-                    const stStyle = TRAFFIC_LIGHT_STYLES[item.status];
-                    const callColors = getMetricColorClasses(item.status, item.callMet);
-                    const visitColors = getMetricColorClasses(item.status, item.visitMet);
-                    const statusReason = getStatusReasonText(item);
-                    const activeLeads = Number(m.activeLeads ?? m.activeCount ?? 0);
-                    const closedTotal = Number(m.closedTotal ?? m.closedCount ?? 0);
-                    const totalLeads = Number(m.totalLeads ?? activeLeads + closedTotal);
-                    const closedWon = Math.min(Number(m.closedWon ?? item.closedWonCount ?? 0), closedTotal);
-                    const closedLost = Number(m.closedLost ?? Math.max(0, closedTotal - closedWon));
+                  {visibleRms.map((m) => {
+                    const status = (m.performanceStatus || 'RED') as TrafficLightStatus;
+                    const stStyle = TRAFFIC_LIGHT_STYLES[status];
+                    const callColors = getMetricColorClasses(status, Boolean(m.callMet));
+                    const visitColors = getMetricColorClasses(status, Boolean(m.visitMet));
+                    const statusReason = getStatusReasonText(m);
+                    const attendanceDisplay = m.attendanceDisplay || m.attendanceToday;
 
                     return (
                       <tr
@@ -863,7 +655,6 @@ export function MonitoringTeamPage({
                         onClick={() => onSelectMember(m.userId, m.name)}
                         className="group cursor-pointer hover:bg-[#F9FAFB] transition-colors"
                       >
-                        {/* Col 1: Status Dot (tooltip + aria-label) + RM Name; NIK · Check-in below */}
                         <td className="py-3.5 pl-5 pr-3 align-middle">
                           <div className="flex items-start gap-2.5 min-w-0">
                             <span
@@ -877,71 +668,66 @@ export function MonitoringTeamPage({
                                 {m.name}
                               </div>
                               <div className="text-[12px] text-[#6B7280] mt-0.5 truncate">
-                                {m.salesAccount} · {item.attendanceDisplay}
+                                {m.salesAccount} · {attendanceDisplay}
                               </div>
                             </div>
                           </div>
                         </td>
 
-                        {/* Col 2: Avg Call / Hr (numeric only, colored by existing rule) */}
                         <td className="py-3.5 px-3 align-middle text-right whitespace-nowrap tabular-nums">
-                          {item.onLeave ? (
+                          {m.onLeave ? (
                             <span className="text-[13px] text-[#6B7280]">—</span>
                           ) : (
                             <span className={`text-[13.5px] font-semibold ${callColors.textClass}`}>
-                              {formatAvgID(item.avgCall)}{' '}
-                              <span className="text-[#9CA3AF] font-normal">/ {item.callTarget}</span>
+                              {formatDecimalID(m.avgCallPerDay)}{' '}
+                              <span className="text-[#9CA3AF] font-normal">/ {callTarget}</span>
                             </span>
                           )}
                         </td>
 
-                        {/* Col 3: Avg Visit / Hr (numeric only, colored by existing rule) */}
                         <td className="py-3.5 px-3 align-middle text-right whitespace-nowrap tabular-nums">
-                          {item.onLeave ? (
+                          {m.onLeave ? (
                             <span className="text-[13px] text-[#6B7280]">—</span>
                           ) : (
                             <span className={`text-[13.5px] font-semibold ${visitColors.textClass}`}>
-                              {formatAvgID(item.avgVisit)}{' '}
-                              <span className="text-[#9CA3AF] font-normal">/ {item.visitTarget}</span>
+                              {formatDecimalID(m.avgVisitPerDay)}{' '}
+                              <span className="text-[#9CA3AF] font-normal">/ {visitTarget}</span>
                             </span>
                           )}
                         </td>
 
-                        {/* Col 4: Leads Aktif (Aktif / Total) */}
                         <td className="py-3.5 px-3 align-middle text-right whitespace-nowrap tabular-nums">
                           <div className="text-[13.5px] font-semibold text-[#111827]">
-                            {activeLeads}{' '}
-                            <span className="text-[#9CA3AF] font-normal">/ {totalLeads}</span>
+                            {m.activeLeads}{' '}
+                            <span className="text-[#9CA3AF] font-normal">/ {m.totalLeads}</span>
                           </div>
                           <div className="text-[11px] text-[#6B7280]">{m.actionedCount} hari ini</div>
                         </td>
 
-                        {/* Col 5: Closing / Closed (Closed total + Won · Lost) */}
                         <td className="py-3.5 px-3 align-middle text-right whitespace-nowrap tabular-nums">
                           <div className="text-[13.5px] font-semibold text-[#111827]">
-                            {closedTotal}{' '}
+                            {m.closedTotal}{' '}
                             <span className="text-[11.5px] font-normal text-[#6B7280]">Closed</span>
                           </div>
                           <div className="text-[11px] text-[#6B7280]">
-                            <span className={closedWon > 0 ? 'font-semibold text-[#15803D]' : 'text-[#6B7280]'}>
-                              {closedWon} Won
+                            <span className={m.closedWon > 0 ? 'font-semibold text-[#15803D]' : 'text-[#6B7280]'}>
+                              {m.closedWon} Won
                             </span>
                             {' · '}
-                            <span>{closedLost} Lost</span>
+                            <span>{m.closedLost} Lost</span>
                           </div>
                         </td>
 
-                        {/* Trailing action (Bulk Reassign when RM is on leave) + chevron */}
                         <td className="py-3.5 pl-2 pr-5 align-middle text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-2">
-                            {item.onLeave && m.role !== 'SPV' && m.role !== 'HQ' && (
+                            {m.onLeave && m.role !== 'SPV' && m.role !== 'HQ' && (
                               <button
                                 type="button"
-                                disabled={m.activeCount === 0}
+                                disabled={m.activeLeads === 0}
                                 title={
-                                  m.activeCount === 0
+                                  m.activeLeads === 0
                                     ? 'Tidak ada lead aktif (Open/Pending)'
-                                    : `Oper semua ${m.activeCount} lead aktif dari ${m.name}`
+                                    : `Oper semua ${m.activeLeads} lead aktif dari ${m.name}`
                                 }
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -951,7 +737,7 @@ export function MonitoringTeamPage({
                                     salesAccount: m.salesAccount,
                                     unitId: m.unitId,
                                     unitName: m.unitName,
-                                    activeCount: m.activeCount,
+                                    activeCount: m.activeLeads,
                                   });
                                 }}
                                 className="h-[30px] px-2.5 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] disabled:bg-[#E5E7EB] disabled:text-[#6B7280] text-white text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors"
@@ -981,19 +767,14 @@ export function MonitoringTeamPage({
               </table>
             </div>
 
-            {/* MOBILE 412px: CLEAN STACKED CLICKABLE RM CARDS (NO progress bars, 0 horizontal overflow) */}
             <div className="lg:hidden divide-y divide-[#F3F4F6]">
-              {visibleRms.map((item) => {
-                const m = item.member;
-                const stStyle = TRAFFIC_LIGHT_STYLES[item.status];
-                const callColors = getMetricColorClasses(item.status, item.callMet);
-                const visitColors = getMetricColorClasses(item.status, item.visitMet);
-                const statusReason = getStatusReasonText(item);
-                const activeLeads = Number(m.activeLeads ?? m.activeCount ?? 0);
-                const closedTotal = Number(m.closedTotal ?? m.closedCount ?? 0);
-                const totalLeads = Number(m.totalLeads ?? activeLeads + closedTotal);
-                const closedWon = Math.min(Number(m.closedWon ?? item.closedWonCount ?? 0), closedTotal);
-                const closedLost = Number(m.closedLost ?? Math.max(0, closedTotal - closedWon));
+              {visibleRms.map((m) => {
+                const status = (m.performanceStatus || 'RED') as TrafficLightStatus;
+                const stStyle = TRAFFIC_LIGHT_STYLES[status];
+                const callColors = getMetricColorClasses(status, Boolean(m.callMet));
+                const visitColors = getMetricColorClasses(status, Boolean(m.visitMet));
+                const statusReason = getStatusReasonText(m);
+                const attendanceDisplay = m.attendanceDisplay || m.attendanceToday;
 
                 return (
                   <div
@@ -1008,71 +789,71 @@ export function MonitoringTeamPage({
                       onKeyDown={(e) => handleRowKeyDown(e, () => onSelectMember(m.userId, m.name))}
                       className="cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B2C91]/25 rounded-md space-y-2.5"
                     >
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-start gap-2.5 min-w-0">
-                        <span
-                          title={statusReason}
-                          aria-label={statusReason}
-                          role="img"
-                          className={`w-2.5 h-2.5 rounded-full shrink-0 mt-[6px] ${stStyle.dotClass}`}
-                        />
-                        <div className="min-w-0">
-                          <div className="text-[14.5px] font-semibold text-[#111827] leading-snug truncate">
-                            {m.name}
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span
+                            title={statusReason}
+                            aria-label={statusReason}
+                            role="img"
+                            className={`w-2.5 h-2.5 rounded-full shrink-0 mt-[6px] ${stStyle.dotClass}`}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-[14.5px] font-semibold text-[#111827] leading-snug truncate">
+                              {m.name}
+                            </div>
+                            <div className="text-[12px] text-[#6B7280] mt-0.5 truncate">
+                              {m.salesAccount} · {attendanceDisplay}
+                            </div>
                           </div>
-                          <div className="text-[12px] text-[#6B7280] mt-0.5 truncate">
-                            {m.salesAccount} · {item.attendanceDisplay}
+                        </div>
+                      </div>
+
+                      {m.onLeave ? (
+                        <div className="pl-5 text-[12.5px] text-[#6B7280]">
+                          Cuti resmi · dikecualikan dari target harian
+                        </div>
+                      ) : (
+                        <div className="pl-5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] tabular-nums">
+                          <div>
+                            <span className="text-[#6B7280]">Call </span>
+                            <span className={`font-semibold ${callColors.textClass}`}>
+                              {formatDecimalID(m.avgCallPerDay)} / {callTarget}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[#6B7280]">Visit </span>
+                            <span className={`font-semibold ${visitColors.textClass}`}>
+                              {formatDecimalID(m.avgVisitPerDay)} / {visitTarget}
+                            </span>
                           </div>
                         </div>
-                      </div>
-                    </div>
+                      )}
 
-                    {item.onLeave ? (
-                      <div className="pl-5 text-[12.5px] text-[#6B7280]">
-                        Cuti resmi · dikecualikan dari target harian
+                      <div className="pl-5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-[#6B7280] tabular-nums">
+                        <span>
+                          Leads aktif:{' '}
+                          <strong className="text-[#111827]">
+                            {m.activeLeads} / {m.totalLeads}
+                          </strong>{' '}
+                          <span className="text-[11px]">({m.actionedCount} hr ini)</span>
+                        </span>
+                        <span>
+                          Closed: <strong className="text-[#111827]">{m.closedTotal}</strong>{' '}
+                          (
+                          <strong className={m.closedWon > 0 ? 'text-[#15803D]' : 'text-[#374151]'}>
+                            {m.closedWon} Won
+                          </strong>
+                          {' · '}
+                          {m.closedLost} Lost)
+                        </span>
                       </div>
-                    ) : (
-                      <div className="pl-5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] tabular-nums">
-                        <div>
-                          <span className="text-[#6B7280]">Call </span>
-                          <span className={`font-semibold ${callColors.textClass}`}>
-                            {formatAvgID(item.avgCall)} / {item.callTarget}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[#6B7280]">Visit </span>
-                          <span className={`font-semibold ${visitColors.textClass}`}>
-                            {formatAvgID(item.avgVisit)} / {item.visitTarget}
-                          </span>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="pl-5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-[#6B7280] tabular-nums">
-                      <span>
-                        Leads aktif:{' '}
-                        <strong className="text-[#111827]">
-                          {activeLeads} / {totalLeads}
-                        </strong>{' '}
-                        <span className="text-[11px]">({m.actionedCount} hr ini)</span>
-                      </span>
-                      <span>
-                        Closed: <strong className="text-[#111827]">{closedTotal}</strong>{' '}
-                        (
-                        <strong className={closedWon > 0 ? 'text-[#15803D]' : 'text-[#374151]'}>
-                          {closedWon} Won
-                        </strong>
-                        {' · '}
-                        {closedLost} Lost)
-                      </span>
-                    </div>
                     </div>
 
                     <div className="pt-1 space-y-2">
-                      {item.onLeave && m.role !== 'SPV' && m.role !== 'HQ' && (
+                      {m.onLeave && m.role !== 'SPV' && m.role !== 'HQ' && (
                         <button
                           type="button"
-                          disabled={m.activeCount === 0}
+                          disabled={m.activeLeads === 0}
                           onClick={(e) => {
                             e.stopPropagation();
                             setBulkSourceRm({
@@ -1081,14 +862,14 @@ export function MonitoringTeamPage({
                               salesAccount: m.salesAccount,
                               unitId: m.unitId,
                               unitName: m.unitName,
-                              activeCount: m.activeCount,
+                              activeCount: m.activeLeads,
                             });
                           }}
                           onKeyDown={(e) => e.stopPropagation()}
                           className="w-full min-h-[44px] px-3 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] disabled:bg-[#E5E7EB] disabled:text-[#6B7280] text-white text-[12.5px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
                         >
                           <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
-                          <span>Oper Semua Lead Aktif ({m.activeCount})</span>
+                          <span>Oper Semua Lead Aktif ({m.activeLeads})</span>
                         </button>
                       )}
                       <button
@@ -1112,7 +893,6 @@ export function MonitoringTeamPage({
         )}
       </section>
 
-      {/* Status Legend Footnote below table */}
       <p className="text-[12px] text-[#6B7280] leading-relaxed px-0.5 tabular-nums">
         <span className="font-semibold text-[#374151]">Keterangan status:</span>{' '}
         <span className="font-medium text-[#DC2626]">Di bawah target</span>: Call &lt; {callTarget}/hr &amp; Visit &lt;{' '}

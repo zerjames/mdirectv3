@@ -30,31 +30,14 @@ public class MasterService {
   public MasterResponse all(UUID actorId) {
     var schedule = organizations.userWorkSchedule(actorId);
     var activities =
-        masters.all(MasterTable.ACTIVITY_TYPE).stream()
+        masters.activityTypes().stream()
             .map(
-                a -> {
-                  var category = ActivityPolicy.classify(a.code(), a.name());
-                  return new ActivityTypeResponse(
-                      a.id(),
-                      a.id(),
-                      a.code(),
-                      a.name(),
-                      category == ActivityPolicy.ActivityCategory.VISIT,
-                      category.name());
-                })
+                a ->
+                    new ActivityTypeResponse(
+                        a.id(), a.id(), a.code(), a.name(), a.requiresGeotag(), a.kpiChannel()))
             .toList();
     var results =
-        masters.statuses().stream()
-            .filter(
-                s -> !Set.of("OPEN", "PENDING", "CLOSED", "CLOSED_BY_SYSTEM").contains(s.code()))
-            .sorted(
-                Comparator.comparingInt(
-                    s ->
-                        switch (s.statusClassCode()) {
-                          case "OPEN" -> 0;
-                          case "PENDING" -> 1;
-                          default -> 2;
-                        }))
+        masters.selectableStatuses().stream()
             .map(
                 s ->
                     new ActivityResultResponse(
@@ -63,7 +46,7 @@ public class MasterService {
                         s.code(),
                         s.name(),
                         s.statusClassCode(),
-                        ActivityPolicy.statusTitle(s.statusClassCode())))
+                        s.statusTitle()))
             .toList();
     var segments = items(MasterTable.SEGMENT);
     var products = items(MasterTable.PRODUCT);

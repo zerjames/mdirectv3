@@ -1,5 +1,6 @@
 package com.muamalat.mdirect.service.leave;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.muamalat.mdirect.dto.request.leave.*;
 import com.muamalat.mdirect.dto.response.leave.*;
 import com.muamalat.mdirect.exception.BusinessException;
@@ -26,6 +27,7 @@ public class LeaveService {
   private final LeaveMapper mapper;
   private final StorageService storage;
   private final TransactionTemplate transaction;
+  private final ObjectMapper json;
   private final Clock clock;
 
   public LeaveService(
@@ -36,6 +38,7 @@ public class LeaveService {
       LeaveMapper mapper,
       StorageService storage,
       PlatformTransactionManager manager,
+      ObjectMapper json,
       Clock clock) {
     this.leaves = leaves;
     this.masters = masters;
@@ -44,6 +47,7 @@ public class LeaveService {
     this.mapper = mapper;
     this.storage = storage;
     this.transaction = new TransactionTemplate(manager);
+    this.json = json;
     this.clock = clock;
   }
 
@@ -108,24 +112,11 @@ public class LeaveService {
 
   @Transactional
   public LeaveMutationResponse decide(UUID actor, UUID id, LeaveDecisionRequest request) {
-    var leave =
-        leaves
-            .lock(id)
-            .orElseThrow(() -> BusinessException.notFound("Pengajuan cuti tidak ditemukan."));
-    if (actor.equals(leave.applicantUserId())
-        || !access.activePositions(actor).contains(leave.approverPositionId()))
-      throw BusinessException.forbidden();
-    if (!leave.statusCode().equals("PENDING"))
-      throw BusinessException.conflict("Pengajuan sudah diputuskan.");
-    UUID status = masters.requiredCode(MasterTable.LEAVE_STATUS, request.decision());
-    leaves.decide(id, status, actor, clock.instant());
-    if (request.decision().equals("APPROVED"))
-      leaves.attendance(leave, masters.requiredCode(MasterTable.WORK_MODE, "CUTI"));
-    return new LeaveMutationResponse(
-        id,
-        request.decision(),
-        request.decision().equals("APPROVED")
-            ? "Pengajuan cuti disetujui."
-            : "Pengajuan cuti ditolak.");
+    String raw = leaves.decideViaDb(actor, id, request.decision(), clock.instant());
+    try {
+      return json.readValue(raw, LeaveMutationResponse.class);
+    } catch (Exception e) {
+      throw new IllegalStateException("Gagal memproses keputusan cuti dari PostgreSQL.", e);
+    }
   }
 }

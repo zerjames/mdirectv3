@@ -1,5 +1,6 @@
 package com.muamalat.mdirect.model.user;
 
+import com.muamalat.mdirect.dto.response.attendance.AttendanceResponse;
 import java.time.*;
 import java.util.*;
 
@@ -13,5 +14,7 @@ public record UserProfile(
     boolean canMonitorTeam,
     String attendanceToday,
     Instant attendanceCheckedInAt,
+    AttendanceResponse todayAttendance,
+    int activeLeadsBadgeCount,
     List<Target> targets,
     int unreadContentCount) {}

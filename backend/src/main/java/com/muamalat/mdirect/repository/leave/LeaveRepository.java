@@ -4,9 +4,12 @@ import static com.muamalat.mdirect.jooq.generated.Tables.*;
 import static com.muamalat.mdirect.repository.JdbcRows.*;
 
 import com.muamalat.mdirect.model.leave.*;
+import com.muamalat.mdirect.repository.PgErrors;
+import java.sql.Types;
 import java.time.*;
 import java.util.*;
 import org.jooq.DSLContext;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.namedparam.*;
 import org.springframework.stereotype.Repository;
 
@@ -165,17 +168,20 @@ public class LeaveRepository {
         .execute();
   }
 
-  public void attendance(LeaveState request, UUID mode) {
-    jdbc.update(
-        """
-INSERT INTO attendance(user_id,business_date,work_mode_id,leave_request_id)
-SELECT :user,day::date,:mode,:leave FROM generate_series(CAST(:start AS date),CAST(:end AS date),interval '1 day') day
-ON CONFLICT(user_id,business_date) DO UPDATE SET work_mode_id=EXCLUDED.work_mode_id,leave_request_id=EXCLUDED.leave_request_id
-""",
-        new MapSqlParameterSource("user", request.applicantUserId())
-            .addValue("start", request.startDate())
-            .addValue("end", request.endDate())
-            .addValue("mode", mode)
-            .addValue("leave", request.id()));
+  public String decideViaDb(UUID actor, UUID leaveId, String decision, Instant now) {
+    var params =
+        new MapSqlParameterSource()
+            .addValue("actor", actor, Types.OTHER)
+            .addValue("leaveId", leaveId, Types.OTHER)
+            .addValue("decision", decision, Types.VARCHAR)
+            .addValue("now", now.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE);
+    try {
+      return jdbc.queryForObject(
+          "SELECT fn_decide_leave_request(:actor, :leaveId, :decision, :now)::text",
+          params,
+          String.class);
+    } catch (DataAccessException e) {
+      throw PgErrors.translate(e);
+    }
   }
 }

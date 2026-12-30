@@ -1,17 +1,15 @@
 package com.muamalat.mdirect.service.lead;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.muamalat.mdirect.dto.request.lead.*;
 import com.muamalat.mdirect.dto.response.lead.*;
 import com.muamalat.mdirect.exception.BusinessException;
 import com.muamalat.mdirect.mapper.LeadMapper;
 import com.muamalat.mdirect.model.lead.*;
-import com.muamalat.mdirect.repository.attendance.AttendanceRepository;
-import com.muamalat.mdirect.repository.customer.CustomerRepository;
 import com.muamalat.mdirect.repository.lead.*;
-import com.muamalat.mdirect.repository.master.*;
 import com.muamalat.mdirect.service.organization.AccessService;
 import com.muamalat.mdirect.service.user.UserService;
-import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
 import org.springframework.stereotype.Service;
@@ -21,32 +19,26 @@ import org.springframework.transaction.annotation.Transactional;
 public class LeadService {
   private final LeadRepository leads;
   private final LeadQueryRepository queries;
-  private final CustomerRepository customers;
-  private final MasterRepository masters;
-  private final AttendanceRepository attendance;
   private final AccessService access;
   private final UserService users;
   private final LeadMapper mapper;
+  private final ObjectMapper json;
   private final Clock clock;
 
   public LeadService(
       LeadRepository leads,
       LeadQueryRepository queries,
-      CustomerRepository customers,
-      MasterRepository masters,
-      AttendanceRepository attendance,
       AccessService access,
       UserService users,
       LeadMapper mapper,
+      ObjectMapper json,
       Clock clock) {
     this.leads = leads;
     this.queries = queries;
-    this.customers = customers;
-    this.masters = masters;
-    this.attendance = attendance;
     this.access = access;
     this.users = users;
     this.mapper = mapper;
+    this.json = json;
     this.clock = clock;
   }
 
@@ -104,6 +96,63 @@ public class LeadService {
   }
 
   @Transactional(readOnly = true)
+  public JsonNode board(
+      UUID actor,
+      String scopeParam,
+      String memberId,
+      String quickFilter,
+      String status,
+      String source,
+      String search,
+      String datePreset,
+      String startDate,
+      String endDate,
+      String groupBy,
+      String sort) {
+    var accessScope = access.scope(actor);
+    String normalizedScope =
+        scopeParam == null || scopeParam.isBlank()
+            ? "my"
+            : scopeParam.trim().toLowerCase(Locale.ROOT);
+    UUID resolvedMemberId = null;
+    if (memberId != null && !memberId.isBlank()) {
+      resolvedMemberId = users.resolveKey(memberId.trim());
+      if (!access.canViewUser(accessScope, resolvedMemberId)) {
+        throw BusinessException.forbidden();
+      }
+      if (normalizedScope.equals("my")) {
+        normalizedScope = "downline";
+      }
+    }
+    switch (normalizedScope) {
+      case "my" -> {}
+      case "downline" -> {
+        if (resolvedMemberId == null) {
+          throw BusinessException.badRequest("Parameter memberId wajib diisi untuk scope downline.");
+        }
+      }
+      case "team" -> access.requireMonitoring(accessScope);
+      default -> throw BusinessException.badRequest("Scope harus my, downline, atau team.");
+    }
+    String raw =
+        queries.leadsBoardJson(
+            actor,
+            normalizedScope,
+            resolvedMemberId,
+            quickFilter,
+            status,
+            source,
+            search,
+            datePreset,
+            parseDate(startDate),
+            parseDate(endDate),
+            groupBy,
+            sort,
+            LocalDate.now(clock));
+    return parseJson(raw);
+  }
+
+  @Transactional(readOnly = true)
   public LeadDetailResponse detail(UUID actor, UUID id) {
     var lead = state(id, false);
     var scope = access.scope(actor);
@@ -122,121 +171,52 @@ public class LeadService {
 
   @Transactional
   public LeadResponse create(UUID actor, CreateLeadRequest request) {
-    var assignment = users.primary(actor);
-    var category =
-        masters.require(
-            MasterTable.CUSTOMER_CATEGORY, defaultKey(request.customerCategoryId(), "INDIVIDU"));
-    var segment = masters.require(MasterTable.SEGMENT, defaultKey(request.segmentId(), "LEADS_HO"));
-    var product = masters.require(MasterTable.PRODUCT, defaultKey(request.productId(), "FUNDING"));
-    var type = masters.require(MasterTable.LEAD_TYPE, defaultKey(request.leadTypeId(), "OWN_LEAD"));
-    UUID open = masters.requiredCode(MasterTable.STATUS, "OPEN"),
-        eventType = masters.requiredCode(MasterTable.EVENT_TYPE, "LEAD_CREATED");
-    UUID customer =
-        customers.upsert(
-            request.referenceNo().trim(),
-            request.clientName().trim().toUpperCase(Locale.ROOT),
-            category.id());
-    customers.addSegment(customer, segment.id());
-    var today = LocalDate.now(clock);
     UUID id =
-        leads.create(
-            new NewLead(
-                customer,
-                segment.id(),
-                product.id(),
-                assignment.unitId(),
-                type.id(),
-                actor,
-                open,
-                request.amount() == null ? BigDecimal.ZERO : request.amount(),
-                defaultKey(request.currencyCode(), "IDR").toUpperCase(Locale.ROOT),
-                today.plusDays(7),
-                today.plusDays(30),
-                clean(request.remarks())));
-    leads.event(
-        new NewLeadEvent(
-            id, eventType, actor, null, actor, null, open, clock.instant(), "Lead dibuat"));
+        leads.createOwnLead(
+            actor,
+            request.referenceNo(),
+            request.clientName(),
+            request.customerCategoryId(),
+            request.segmentId(),
+            request.productId(),
+            request.leadTypeId(),
+            request.currencyCode(),
+            request.amount(),
+            request.remarks(),
+            LocalDate.now(clock),
+            clock.instant());
     return response(id);
   }
 
   @Transactional
   public ReassignResponse reassign(UUID actor, UUID id, ReassignRequest request) {
-    UUID target = users.resolveKey(request.targetUserId());
-    var lead = state(id, true);
-    var scope = access.scope(actor);
-    access.requireReassign(scope, lead, target);
-    if (lead.ownerId().equals(target))
-      throw BusinessException.conflict("Lead sudah dimiliki RM tujuan.");
-    var destination = users.primary(target);
-    UUID type = masters.requiredCode(MasterTable.EVENT_TYPE, "LEAD_REASSIGNED");
-    leads.reassign(id, target, destination.unitId());
-    UUID event =
-        leads.event(
-            new NewLeadEvent(
-                id,
-                type,
-                actor,
-                lead.ownerId(),
-                target,
-                lead.statusId(),
-                lead.statusId(),
-                clock.instant(),
-                clean(request.reason())));
+    JsonNode node =
+        parseJson(
+            leads.reassignLeadJson(
+                actor, id, request.targetUserId(), request.reason(), clock.instant()));
     return new ReassignResponse(
-        "Lead berhasil dipindahkan", event, lead.ownerId(), target, response(id));
+        "Lead berhasil dipindahkan",
+        UUID.fromString(node.path("eventId").asText()),
+        UUID.fromString(node.path("previousOwnerUserId").asText()),
+        UUID.fromString(node.path("newOwnerUserId").asText()),
+        response(id));
   }
 
   @Transactional
   public BulkReassignResponse reassignBulk(UUID actor, BulkReassignRequest request) {
-    UUID source = users.resolveKey(request.sourceUserId());
-    UUID target = users.resolveKey(request.targetUserId());
-    var scope = access.scope(actor);
-    access.requireBulkReassign(scope, source, target);
-    LocalDate today = LocalDate.now(clock);
-    if (!attendance.isOnLeaveOnDate(source, today)) {
-      throw BusinessException.conflict(
-          "Transfer semua lead aktif hanya dapat dilakukan untuk RM yang sedang berstatus Cuti.");
+    String raw =
+        leads.reassignLeadsBulkJson(
+            actor,
+            request.sourceUserId(),
+            request.targetUserId(),
+            request.reason(),
+            LocalDate.now(clock),
+            clock.instant());
+    try {
+      return json.readValue(raw, BulkReassignResponse.class);
+    } catch (Exception e) {
+      throw new IllegalStateException("Gagal memproses payload bulk reassign dari PostgreSQL.", e);
     }
-    var activeLeads = leads.activeByOwnerForUpdate(source);
-    if (activeLeads.isEmpty()) {
-      throw BusinessException.conflict(
-          "RM asal tidak memiliki lead aktif (Open/Pending) untuk dipindahkan.");
-    }
-    var targetProfile = users.profile(target);
-    var destination = users.primary(target);
-    UUID eventType = masters.requiredCode(MasterTable.EVENT_TYPE, "LEAD_REASSIGNED");
-    String reason = clean(request.reason());
-    String eventRemarks =
-        reason != null ? reason : "Pengalihan massal lead aktif karena RM sedang cuti";
-    Instant now = clock.instant();
-    var movedLeadIds = new ArrayList<UUID>(activeLeads.size());
-    var eventIds = new ArrayList<UUID>(activeLeads.size());
-    for (var lead : activeLeads) {
-      leads.reassign(lead.id(), target, destination.unitId());
-      UUID eventId =
-          leads.event(
-              new NewLeadEvent(
-                  lead.id(),
-                  eventType,
-                  actor,
-                  source,
-                  target,
-                  lead.statusId(),
-                  lead.statusId(),
-                  now,
-                  eventRemarks));
-      movedLeadIds.add(lead.id());
-      eventIds.add(eventId);
-    }
-    return new BulkReassignResponse(
-        movedLeadIds.size()
-            + " lead aktif berhasil dipindahkan ke "
-            + targetProfile.account().fullName(),
-        movedLeadIds.size(),
-        source,
-        target,
-        movedLeadIds,
-        eventIds);
   }
 
   @Transactional
@@ -248,29 +228,25 @@ public class LeadService {
 
   @Transactional
   public int closeExpired() {
-    var batch = leads.expiredForUpdate(LocalDate.now(clock));
-    if (batch.isEmpty()) return 0;
-    UUID status = masters.requiredCode(MasterTable.STATUS, "CLOSED_BY_SYSTEM"),
-        type = masters.requiredCode(MasterTable.EVENT_TYPE, "LEAD_SYSTEM_CLOSED");
-    for (var lead : batch) {
-      leads.updateStatus(lead.id(), status, "CLOSED", null, clock.instant());
-      leads.event(
-          new NewLeadEvent(
-              lead.id(),
-              type,
-              null,
-              null,
-              null,
-              lead.statusId(),
-              status,
-              clock.instant(),
-              "Lead melewati tenggat (due_date / expired_date)"));
-    }
-    return batch.size();
+    return leads.closeExpiredLeads(LocalDate.now(clock), clock.instant(), 500);
   }
 
-  private static String defaultKey(String value, String fallback) {
-    return value == null || value.isBlank() ? fallback : value.trim();
+  private JsonNode parseJson(String raw) {
+    try {
+      return json.readTree(raw == null ? "{}" : raw);
+    } catch (Exception e) {
+      throw new IllegalStateException("Gagal memproses payload JSON dari PostgreSQL.", e);
+    }
+  }
+
+  private static LocalDate parseDate(String value) {
+    if (value == null || value.isBlank()) return null;
+    try {
+      String s = value.trim();
+      return LocalDate.parse(s.substring(0, Math.min(10, s.length())));
+    } catch (java.time.format.DateTimeParseException e) {
+      return null;
+    }
   }
 
   public static String clean(String value) {

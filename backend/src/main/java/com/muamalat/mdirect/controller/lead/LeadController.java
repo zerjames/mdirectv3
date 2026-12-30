@@ -1,5 +1,6 @@
 package com.muamalat.mdirect.controller.lead;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.muamalat.mdirect.dto.request.lead.*;
 import com.muamalat.mdirect.dto.response.lead.*;
 import com.muamalat.mdirect.exception.BusinessException;
@@ -39,6 +40,36 @@ public class LeadController {
     if (scope.equals("team")) return service.teamList(user, status, ref, client);
     if (!scope.equals("my")) throw BusinessException.badRequest("Scope harus my atau team.");
     return service.list(user, user, status, ref, client);
+  }
+
+  @Operation(summary = "Papan Kanban leads lengkap dengan partisi Open/Pending/Closed, filter, dan subtotal (DB-centric)")
+  @GetMapping("/board")
+  public JsonNode board(
+      Authentication actor,
+      @RequestParam(defaultValue = "my") String scope,
+      @RequestParam(required = false) String memberId,
+      @RequestParam(required = false) String quickFilter,
+      @RequestParam(required = false) String status,
+      @RequestParam(required = false) String source,
+      @RequestParam(required = false) String search,
+      @RequestParam(required = false) String datePreset,
+      @RequestParam(required = false) String startDate,
+      @RequestParam(required = false) String endDate,
+      @RequestParam(required = false) String groupBy,
+      @RequestParam(required = false) String sort) {
+    return service.board(
+        UUID.fromString(actor.getName()),
+        scope,
+        memberId,
+        quickFilter,
+        status,
+        source,
+        search,
+        datePreset,
+        startDate,
+        endDate,
+        groupBy,
+        sort);
   }
 
   @Operation(summary = "Antrean follow-up pengguna")

@@ -859,10 +859,47 @@ class BackendIT {
         .andExpect(jsonPath("$.leads.length()").value(1));
     mvc.perform(get("/api/v1/team/visits").header("Authorization", auth))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.length()").value(1));
+        .andExpect(jsonPath("$.points.length()").value(1))
+        .andExpect(jsonPath("$.statusCounts.all").value(1));
     mvc.perform(get("/api/v1/dashboard/summary").header("Authorization", auth))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.dailySummary.followUpActivities").value(1));
+    mvc.perform(get("/api/v1/leads/board").header("Authorization", bearer("sales1")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.columns.Pending.count").value(1));
+    mvc.perform(
+            get("/api/v1/leads/board")
+                .param("scope", "downline")
+                .param("memberId", outside.toString())
+                .header("Authorization", auth))
+        .andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/auth/me").header("Authorization", bearer("sales1")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.activeLeadsBadgeCount").value(1))
+        .andExpect(jsonPath("$.todayAttendance.checkedIn").value(false));
+    // RM must be rejected with 403 Forbidden on monitoring endpoints
+    mvc.perform(get("/api/v1/team").header("Authorization", bearer("sales1")))
+        .andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/team/visits").header("Authorization", bearer("sales1")))
+        .andExpect(status().isForbidden());
+    // DB-centric activity_types metadata (requiresGeotag & category/kpi_channel) from /api/v1/master
+    var masterJson =
+        json.readTree(
+            mvc.perform(get("/api/v1/master").header("Authorization", bearer("sales1")))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+    var activitiesByCode = new HashMap<String, JsonNode>();
+    masterJson.path("activities").forEach(a -> activitiesByCode.put(a.path("code").asText(), a));
+    assertEquals("CALL", activitiesByCode.get("CALL").path("category").asText());
+    assertFalse(activitiesByCode.get("CALL").path("requiresGeotag").asBoolean());
+    assertEquals("VISIT", activitiesByCode.get("VISIT").path("category").asText());
+    assertTrue(activitiesByCode.get("VISIT").path("requiresGeotag").asBoolean());
+    assertEquals("VISIT", activitiesByCode.get("JOINT_VISIT").path("category").asText());
+    assertTrue(activitiesByCode.get("JOINT_VISIT").path("requiresGeotag").asBoolean());
+    assertEquals("OTHER", activitiesByCode.get("RENCANA").path("category").asText());
+    assertFalse(activitiesByCode.get("RENCANA").path("requiresGeotag").asBoolean());
     String sales = bearer("sales1");
     mvc.perform(
             post("/api/v1/attendance/check-in")

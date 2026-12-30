@@ -1,20 +1,30 @@
 package com.muamalat.mdirect.repository.master;
 
 import static com.muamalat.mdirect.jooq.generated.Tables.*;
+import static com.muamalat.mdirect.repository.JdbcRows.*;
 import static org.jooq.impl.DSL.*;
 
 import com.muamalat.mdirect.exception.BusinessException;
 import com.muamalat.mdirect.model.master.*;
 import java.util.*;
 import org.jooq.DSLContext;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public class MasterRepository {
-  private final DSLContext dsl;
+  public record ActivityTypeMeta(
+      UUID id, String code, String name, boolean requiresGeotag, String kpiChannel) {}
 
-  public MasterRepository(DSLContext dsl) {
+  public record SelectableStatusMeta(
+      UUID id, String code, String name, String statusClassCode, String statusTitle) {}
+
+  private final DSLContext dsl;
+  private final NamedParameterJdbcTemplate jdbc;
+
+  public MasterRepository(DSLContext dsl, NamedParameterJdbcTemplate jdbc) {
     this.dsl = dsl;
+    this.jdbc = jdbc;
   }
 
   public List<Lookup> all(MasterTable t) {
@@ -27,6 +37,57 @@ public class MasterRepository {
                 .and(not(upper(t.nameField()).like("DEMO %"))))
         .orderBy(t.nameField(), t.id())
         .fetch(r -> new Lookup(r.get(t.id()), r.get(t.code()), r.get(t.nameField())));
+  }
+
+  public List<ActivityTypeMeta> activityTypes() {
+    return jdbc.query(
+        """
+        SELECT id, code, name, requires_geotag, kpi_channel
+        FROM activity_types
+        WHERE is_active = TRUE
+          AND UPPER(code) NOT LIKE 'DEMO-%'
+          AND UPPER(name) NOT LIKE 'DEMO %'
+        ORDER BY name, id
+        """,
+        Map.of(),
+        (r, n) ->
+            new ActivityTypeMeta(
+                uuid(r, "id"),
+                r.getString("code"),
+                r.getString("name"),
+                r.getBoolean("requires_geotag"),
+                r.getString("kpi_channel")));
+  }
+
+  public List<SelectableStatusMeta> selectableStatuses() {
+    return jdbc.query(
+        """
+        SELECT s.id,
+               s.code,
+               s.name,
+               sc.code AS status_class_code,
+               CASE sc.code
+                   WHEN 'CLOSED' THEN 'Closed'
+                   WHEN 'PENDING' THEN 'Pending'
+                   ELSE 'Open'
+               END AS status_title
+        FROM statuses s
+        JOIN status_classes sc ON sc.id = s.status_class_id
+        WHERE s.is_active = TRUE
+          AND sc.is_active = TRUE
+          AND s.is_selectable_result = TRUE
+          AND UPPER(s.code) NOT LIKE 'DEMO-%'
+          AND UPPER(s.name) NOT LIKE 'DEMO %'
+        ORDER BY CASE sc.code WHEN 'OPEN' THEN 0 WHEN 'PENDING' THEN 1 ELSE 2 END, s.name, s.id
+        """,
+        Map.of(),
+        (r, n) ->
+            new SelectableStatusMeta(
+                uuid(r, "id"),
+                r.getString("code"),
+                r.getString("name"),
+                r.getString("status_class_code"),
+                r.getString("status_title")));
   }
 
   public Optional<Lookup> find(MasterTable t, String input) {
