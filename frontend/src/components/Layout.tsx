@@ -194,7 +194,7 @@ export function Layout({
           )}
 
         <div className="pt-3 pb-1 lg:pt-2 lg:pb-0.5 px-3 text-[10px] font-semibold tracking-wider text-[#9A8AB8]">ATTENDANCE</div>
-        {navItem('My Leaves', <Calendar className="w-4 h-4" />, activeNav === 'my-leaves', () =>
+        {navItem('Calendar', <Calendar className="w-4 h-4" />, activeNav === 'my-leaves', () =>
           onNavigate('my-leaves')
         )}
         {isSpv &&

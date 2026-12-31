@@ -103,7 +103,7 @@ SELECT
     cc.id AS customer_category_id,
     cc.code AS customer_category_code,
     cc.name AS customer_category,
-    cc.is_priority AS is_priority_customer,
+    (cc.is_priority OR p.name ~* '(prioritas|priority)' OR seg.name ~* '(prioritas|priority)' OR lt.name ~* '(prioritas|priority)') AS is_priority_customer,
     lt.id AS lead_type_id,
     lt.code AS lead_type_code,
     lt.name AS leads_type,
@@ -157,7 +157,11 @@ SELECT
     l.updated_at,
     (sc.code <> 'CLOSED' AND l.due_date IS NOT NULL AND l.due_date < (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Jakarta')::date) AS is_overdue,
     (sc.code = 'CLOSED' AND st.outcome_type = 'SYSTEM') AS is_closed_by_system,
-    (sc.code = 'CLOSED' AND st.outcome_type = 'WON') AS is_closed_won
+    (sc.code = 'CLOSED' AND st.outcome_type = 'WON') AS is_closed_won,
+    l.channel_id, ch.name AS channel, ch.code AS channel_code, l.source_lead_id, src.name AS source, src.code AS source_code,
+    fn_closed_result_class(sc.code,st.outcome_type) AS closed_result_class,
+    c.avatar_object_key AS customer_avatar_object_key,
+    l.created_by
 FROM leads l
 JOIN customers c ON c.id = l.customer_id
 JOIN customer_categories cc ON cc.id = c.customer_category_id
@@ -165,6 +169,8 @@ JOIN segments seg ON seg.id = l.segment_id
 JOIN products p ON p.id = l.product_id
 JOIN organization_units ou ON ou.id = l.organization_unit_id
 JOIN lead_types lt ON lt.id = l.lead_type_id
+JOIN lead_channels ch ON ch.id=l.channel_id
+LEFT JOIN source_lead src ON src.id=l.source_lead_id
 JOIN users u ON u.id = l.assigned_to_user_id
 JOIN statuses st ON st.id = l.current_status_id
 JOIN status_classes sc ON sc.id = st.status_class_id
@@ -424,6 +430,8 @@ FROM leads l
 JOIN customers c ON c.id = l.customer_id
 JOIN users u ON u.id = l.assigned_to_user_id
 JOIN lead_types lt ON lt.id = l.lead_type_id
+JOIN lead_channels ch ON ch.id=l.channel_id
+LEFT JOIN source_lead src ON src.id=l.source_lead_id
 JOIN products p ON p.id = l.product_id
 JOIN segments seg ON seg.id = l.segment_id
 JOIN statuses st ON st.id = l.current_status_id

@@ -19,37 +19,17 @@ public class LeaveRepository {
   private final NamedParameterJdbcTemplate jdbc;
   private static final String BASE_SQL =
       """
-      SELECT lr.id::text AS "leaveRequestId",
-             lr.applicant_user_id::text AS "applicantUserId",
-             app_u.full_name AS "applicantName",
-             app_u.sales_account AS "applicantSalesAccount",
-             app_pos.name AS "applicantPosition",
-             app_ou.name AS "applicantUnitName",
-             lr.approver_position_id::text AS "approverPositionId",
-             approver_pos.name AS "approverPositionName",
-             lt.id::text AS "leaveTypeId",
-             lt.code AS "leaveTypeCode",
-             lt.name AS "leaveTypeName",
-             ls.id::text AS "statusId",
-             ls.code AS "statusCode",
-             ls.name AS "statusName",
-             lr.start_date::text AS "startDate",
-             lr.end_date::text AS "endDate",
-             lr.reason,
-             lr.attachment_keys AS "attachmentKeys",
-             lr.submitted_at AS "submittedAt",
-             dec_u.full_name AS "decidedByName",
-             lr.decided_at AS "decidedAt"
-      FROM leave_requests lr
-      JOIN users app_u ON app_u.id = lr.applicant_user_id
-      JOIN user_assignments app_ua ON app_ua.id = lr.applicant_assignment_id
-      JOIN positions app_pos ON app_pos.id = app_ua.position_id
-      JOIN organization_units app_ou ON app_ou.id = app_pos.organization_unit_id
-      JOIN positions approver_pos ON approver_pos.id = lr.approver_position_id
-      JOIN leave_types lt ON lt.id = lr.leave_type_id
-      JOIN leave_statuses ls ON ls.id = lr.status_id
-      LEFT JOIN users dec_u ON dec_u.id = lr.decided_by
-      WHERE 1=1
+      SELECT lr.leave_request_id::text AS "leaveRequestId",
+             lr.applicant_user_id::text AS "applicantUserId", lr.applicant_name AS "applicantName",
+             lr.applicant_sales_account AS "applicantSalesAccount", lr.applicant_position AS "applicantPosition",
+             lr.applicant_unit_name AS "applicantUnitName", lr.approver_position_id::text AS "approverPositionId",
+             lr.approver_position_name AS "approverPositionName", lr.leave_type_id::text AS "leaveTypeId",
+             lr.leave_type_code AS "leaveTypeCode", lr.leave_type_name AS "leaveTypeName",
+             lr.status_id::text AS "statusId", lr.status_code AS "statusCode", lr.status_name AS "statusName",
+             lr.start_date::text AS "startDate", lr.end_date::text AS "endDate", lr.reason,
+             lr.attachment_keys AS "attachmentKeys", lr.submitted_at AS "submittedAt",
+             lr.decided_by_name AS "decidedByName", lr.decided_at AS "decidedAt"
+      FROM v_leave_requests_enriched lr WHERE 1=1
       """;
 
   public LeaveRepository(DSLContext dsl, NamedParameterJdbcTemplate jdbc) {
@@ -61,7 +41,7 @@ public class LeaveRepository {
     return jdbc.query(
         BASE_SQL
             + where
-            + " ORDER BY CASE ls.code WHEN 'PENDING' THEN 0 ELSE 1 END,lr.submitted_at DESC,lr.id",
+            + " ORDER BY CASE lr.status_code WHEN 'PENDING' THEN 0 ELSE 1 END,lr.submitted_at DESC,lr.leave_request_id",
         params,
         (r, n) ->
             new LeaveView(

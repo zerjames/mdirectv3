@@ -20,14 +20,17 @@ public class LeadMapper {
     return new LeadResponse(
         v.leadId(),
         v.customerId(),
+        v.customerCategoryId(),
+        v.segmentId(),
+        v.productId(),
         v.referenceNo(),
         v.clientName(),
         v.customerCategory(),
         v.customerCategoryCode(),
         v.leadsType(),
         v.leadTypeCode(),
-        v.leadsType(),
-        v.leadTypeCode(),
+        v.source() == null ? "Belum ditentukan" : v.source(),
+        v.sourceCode(),
         v.segment(),
         v.segmentCode(),
         v.product(),
@@ -59,7 +62,22 @@ public class LeadMapper {
         v.closedResult(),
         v.createdAt(),
         v.isOverdue(),
-        v.isClosedBySystem());
+        v.isClosedBySystem(), v.channelId(), v.channel(), v.channelCode(), v.sourceLeadId(), v.outcomeType(), v.outcomeLabel(),storage.url(v.customerAvatarObjectKey()));
+  }
+
+  public com.fasterxml.jackson.databind.JsonNode customerPhotos(com.fasterxml.jackson.databind.JsonNode node) {
+    var cache=new HashMap<String,String>();
+    enrich(node,cache);
+    return node;
+  }
+  private void enrich(com.fasterxml.jackson.databind.JsonNode node,Map<String,String> cache) {
+    if(node.isObject()) {
+      var object=(com.fasterxml.jackson.databind.node.ObjectNode)node;
+      var key=object.remove("customerAvatarObjectKey");
+      if(key!=null) { String value=key.isNull()?null:key.asText();
+        object.put("customerPhotoUrl",value==null?null:cache.computeIfAbsent(value,storage::url)); }
+    }
+    if(node.isContainerNode()) node.forEach(child -> enrich(child,cache));
   }
 
   public ActivityResponse activity(ActivityView v) {

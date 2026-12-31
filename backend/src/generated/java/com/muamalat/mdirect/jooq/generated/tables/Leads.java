@@ -12,12 +12,14 @@ import com.muamalat.mdirect.jooq.generated.tables.ContentTargetRules.ContentTarg
 import com.muamalat.mdirect.jooq.generated.tables.CustomerSegments.CustomerSegmentsPath;
 import com.muamalat.mdirect.jooq.generated.tables.Customers.CustomersPath;
 import com.muamalat.mdirect.jooq.generated.tables.LeadActivities.LeadActivitiesPath;
+import com.muamalat.mdirect.jooq.generated.tables.LeadChannels.LeadChannelsPath;
 import com.muamalat.mdirect.jooq.generated.tables.LeadComments.LeadCommentsPath;
 import com.muamalat.mdirect.jooq.generated.tables.LeadEvents.LeadEventsPath;
 import com.muamalat.mdirect.jooq.generated.tables.LeadTypes.LeadTypesPath;
 import com.muamalat.mdirect.jooq.generated.tables.OrganizationUnits.OrganizationUnitsPath;
 import com.muamalat.mdirect.jooq.generated.tables.Products.ProductsPath;
 import com.muamalat.mdirect.jooq.generated.tables.Segments.SegmentsPath;
+import com.muamalat.mdirect.jooq.generated.tables.SourceLead.SourceLeadPath;
 import com.muamalat.mdirect.jooq.generated.tables.Statuses.StatusesPath;
 import com.muamalat.mdirect.jooq.generated.tables.Users.UsersPath;
 
@@ -160,6 +162,16 @@ public class Leads extends TableImpl<Record> {
      */
     public final TableField<Record, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("CURRENT_TIMESTAMP"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
 
+    /**
+     * The column <code>public.leads.channel_id</code>.
+     */
+    public final TableField<Record, UUID> CHANNEL_ID = createField(DSL.name("channel_id"), SQLDataType.UUID.nullable(false).defaultValue(DSL.field(DSL.raw("'baf00000-0000-4000-8000-000000000002'::uuid"), SQLDataType.UUID)), this, "");
+
+    /**
+     * The column <code>public.leads.source_lead_id</code>.
+     */
+    public final TableField<Record, UUID> SOURCE_LEAD_ID = createField(DSL.name("source_lead_id"), SQLDataType.UUID, this, "");
+
     private Leads(Name alias, Table<Record> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -229,7 +241,7 @@ public class Leads extends TableImpl<Record> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.LEADS_CREATOR_DATE, Indexes.LEADS_CUSTOMER_SEGMENT, Indexes.LEADS_OWNER_STATUS, Indexes.LEADS_UNIT_STATUS);
+        return Arrays.asList(Indexes.IDX_LEADS_CHANNEL, Indexes.IDX_LEADS_CLOSED_AT, Indexes.IDX_LEADS_LEAD_TYPE_CREATED, Indexes.IDX_LEADS_OWNER_CREATED_ID, Indexes.IDX_LEADS_SOURCE, Indexes.IDX_LEADS_STATUS_DUE_DATE, Indexes.IDX_LEADS_UNIT_CREATED_ID, Indexes.LEADS_CREATOR_DATE, Indexes.LEADS_CUSTOMER_SEGMENT, Indexes.LEADS_OWNER_STATUS, Indexes.LEADS_UNIT_STATUS);
     }
 
     @Override
@@ -239,7 +251,7 @@ public class Leads extends TableImpl<Record> {
 
     @Override
     public List<ForeignKey<Record, ?>> getReferences() {
-        return Arrays.asList(Keys.LEADS__CUSTOMER_SEGMENT_MEMBERSHIP, Keys.LEADS__FK_LEADS_ASSIGNED_TO_USER_ID, Keys.LEADS__FK_LEADS_CREATED_BY, Keys.LEADS__FK_LEADS_CURRENT_STATUS_ID, Keys.LEADS__FK_LEADS_CUSTOMER_ID, Keys.LEADS__FK_LEADS_LEAD_TYPE_ID, Keys.LEADS__FK_LEADS_ORGANIZATION_UNIT_ID, Keys.LEADS__FK_LEADS_PRODUCT_ID, Keys.LEADS__FK_LEADS_SEGMENT_ID);
+        return Arrays.asList(Keys.LEADS__CUSTOMER_SEGMENT_MEMBERSHIP, Keys.LEADS__FK_LEADS_ASSIGNED_TO_USER_ID, Keys.LEADS__FK_LEADS_CREATED_BY, Keys.LEADS__FK_LEADS_CURRENT_STATUS_ID, Keys.LEADS__FK_LEADS_CUSTOMER_ID, Keys.LEADS__FK_LEADS_LEAD_TYPE_ID, Keys.LEADS__FK_LEADS_ORGANIZATION_UNIT_ID, Keys.LEADS__FK_LEADS_PRODUCT_ID, Keys.LEADS__FK_LEADS_SEGMENT_ID, Keys.LEADS__LEADS_CHANNEL_ID_FKEY, Keys.LEADS__LEADS_SOURCE_LEAD_ID_FKEY);
     }
 
     private transient CustomerSegmentsPath _customerSegments;
@@ -352,6 +364,31 @@ public class Leads extends TableImpl<Record> {
             _segments = new SegmentsPath(this, Keys.LEADS__FK_LEADS_SEGMENT_ID, null);
 
         return _segments;
+    }
+
+    private transient LeadChannelsPath _leadChannels;
+
+    /**
+     * Get the implicit join path to the <code>public.lead_channels</code>
+     * table.
+     */
+    public LeadChannelsPath leadChannels() {
+        if (_leadChannels == null)
+            _leadChannels = new LeadChannelsPath(this, Keys.LEADS__LEADS_CHANNEL_ID_FKEY, null);
+
+        return _leadChannels;
+    }
+
+    private transient SourceLeadPath _sourceLead;
+
+    /**
+     * Get the implicit join path to the <code>public.source_lead</code> table.
+     */
+    public SourceLeadPath sourceLead() {
+        if (_sourceLead == null)
+            _sourceLead = new SourceLeadPath(this, Keys.LEADS__LEADS_SOURCE_LEAD_ID_FKEY, null);
+
+        return _sourceLead;
     }
 
     private transient ContentTargetRulesPath _contentTargetRules;

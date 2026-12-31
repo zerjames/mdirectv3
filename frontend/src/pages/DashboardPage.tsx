@@ -1,3 +1,4 @@
+import { DashboardLeadRates } from '../components/DashboardLeadRates';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
@@ -55,7 +56,7 @@ interface DashboardPageProps {
   onAttendanceUpdated?: (attendance: AttendanceRecord, locationName?: string) => void;
   onNewLead: () => void;
   onOpenLead: (leadId: string) => void;
-  onNavigate: (nav: NavKey, opts?: { quickFilter?: MyLeadsQuickFilter; branchHeadId?: string }) => void;
+  onNavigate: (nav: NavKey, opts?: { quickFilter?: MyLeadsQuickFilter; branchHeadId?: string; requestLeave?: boolean }) => void;
   onSelectDownline: (memberKey: string, name?: string) => void;
   onAttendanceChange?: (attendance: string) => void;
 }
@@ -439,14 +440,6 @@ export function DashboardPage({
   const activeDayStat = displayedTrend.find((d) => d.key === hoveredDay) || null;
   const activeProductStat = productStats.find((p) => p.product === hoveredProduct) || null;
 
-  const successRatePct = Number(pipelineDonut.successRate ?? 0);
-  const successRateLabel =
-    successRatePct <= 0
-      ? '0%'
-      : Math.round(successRatePct * 10) % 10 === 0
-      ? `${Math.round(successRatePct)}%`
-      : `${formatDecimalID(successRatePct)}%`;
-
   const hasTrendActivity = useMemo(() => {
     return displayedTrend.some((d) => {
       if (seriesFilter === 'call') return d.call > 0;
@@ -715,7 +708,7 @@ export function DashboardPage({
             >
               <button
                 type="button"
-                onClick={() => onNavigate('my-leaves')}
+                onClick={() => onNavigate('my-leaves', {requestLeave:true})}
                 className="lg:hidden w-full h-[36px] px-2.5 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[12px] font-semibold inline-flex items-center justify-center whitespace-nowrap transition-colors shrink-0"
               >
                 {attendanceInfo.tone === 'cuti' ? 'Cuti · Aktif' : 'Ajukan Cuti'}
@@ -762,6 +755,12 @@ export function DashboardPage({
           </div>
         )}
       </div>
+
+      <DashboardLeadRates summary={summaryData} loading={loading || rangeLoading} />
+      {summaryData?.workingDayStats && <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-3"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#FAF8FD] text-[12px] font-bold tabular-nums text-[#5B2C91]">{summaryData.workingDayStats.dataComplete ? summaryData.workingDayStats.effectiveDays : '!'}</div><div className="min-w-0"><div className="text-[11.5px] font-semibold text-[#374151]">Hari efektif{isSpv ? ' seluruh RM' : ''}</div><div className="truncate text-[10.5px] text-[#9CA3AF]">{summaryData.workingDayStats.dataComplete ? compactRangeLabel : `Data libur ${summaryData.workingDayStats.missingYears.join(', ')} belum lengkap`}</div></div></div>
+        <details className="relative shrink-0"><summary className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-2 text-[10.5px] font-medium text-[#6B7280]"><Info className="h-3.5 w-3.5" /><span>Rumus</span></summary><div className="absolute right-0 top-full z-40 mt-1 w-64 rounded-lg border border-[#E5E7EB] bg-white p-3 text-[11px] leading-relaxed text-[#374151] shadow-lg">Average = aktivitas unik / hari efektif. Senin?Jumat dikurangi libur nasional, cuti bersama, dan cuti disetujui. Tanggal bertumpuk dihitung sekali. {isSpv ? 'Pembagi adalah total hari efektif seluruh RM.' : ''} Data libur yang belum lengkap ditandai di sini.</div></details>
+      </div>}
 
       {/* 2. EMPAT KARTU ANGKA PENDEK */}
       <div
@@ -811,7 +810,7 @@ export function DashboardPage({
                   : 'text-[#059669]'
               }`}
             >
-              {loading || rangeLoading ? '...' : formatDecimalID(activityKpis.avgCallPerDay)}
+              {loading || rangeLoading ? '...' : summaryData?.avgCallPerDay == null ? '—' : formatDecimalID(activityKpis.avgCallPerDay)}
             </span>
             <div className="hidden lg:block relative shrink-0">
               <button
@@ -887,7 +886,7 @@ export function DashboardPage({
                   : 'text-[#059669]'
               }`}
             >
-              {loading || rangeLoading ? '...' : formatDecimalID(activityKpis.avgVisitPerDay)}
+              {loading || rangeLoading ? '...' : summaryData?.avgVisitPerDay == null ? '—' : formatDecimalID(activityKpis.avgVisitPerDay)}
             </span>
             <div className="hidden lg:block relative shrink-0">
               <button
@@ -1492,21 +1491,7 @@ export function DashboardPage({
                 </>
               )}
             </div>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="leading-snug lg:truncate">
-                Success Rate{' '}
-                <span className="text-[10.5px] text-[#9CA3AF]">
-                  ({pipelineDonut.closedWonCount} dari {pipelineDonut.totalLeads} leads)
-                </span>
-              </span>
-              <span
-                className={`font-bold shrink-0 ${
-                  successRatePct > 0 ? 'text-[#059669]' : 'text-[#6B7280]'
-                }`}
-              >
-                {successRateLabel}
-              </span>
-            </div>
+
           </div>
         </div>
       </div>

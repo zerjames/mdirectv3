@@ -267,3 +267,6 @@ SET is_branch_manager = (
 );
 
 COMMIT;
+
+INSERT INTO lead_channels(code,name) VALUES ('KEBUN','Kebun'),('NON_KEBUN','Non Kebun') ON CONFLICT(code) DO NOTHING;
+INSERT INTO source_lead(code,name) VALUES ('own_lead','Own Lead'),('campaign','Campaign') ON CONFLICT(code) DO NOTHING;

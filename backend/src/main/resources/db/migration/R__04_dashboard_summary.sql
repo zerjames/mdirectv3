@@ -82,22 +82,20 @@ BEGIN
         SELECT DISTINCT uid AS user_id, leave_day
         FROM (
             SELECT a.user_id AS uid, a.business_date AS leave_day
-            FROM attendance a
-            JOIN work_modes wm ON wm.id = a.work_mode_id
+            FROM v_attendance_enriched a
             WHERE a.user_id IN (SELECT user_id FROM kpi_users)
-              AND UPPER(wm.code) IN ('CUTI', 'LEAVE')
+              AND UPPER(a.work_mode_code) IN ('CUTI', 'LEAVE')
               AND (a.business_date BETWEEN v_start AND v_end OR a.business_date = v_today)
             UNION
             SELECT lr.applicant_user_id AS uid, d::date AS leave_day
-            FROM leave_requests lr
-            JOIN leave_statuses ls ON ls.id = lr.status_id
+            FROM v_leave_requests_enriched lr
             CROSS JOIN LATERAL generate_series(
                 GREATEST(lr.start_date, LEAST(v_start, v_today)),
                 LEAST(lr.end_date, GREATEST(v_end, v_today)),
                 interval '1 day'
             ) d
             WHERE lr.applicant_user_id IN (SELECT user_id FROM kpi_users)
-              AND ls.code = 'APPROVED'
+              AND lr.status_code = 'APPROVED'
               AND lr.start_date <= GREATEST(v_end, v_today)
               AND lr.end_date >= LEAST(v_start, v_today)
         ) l
@@ -133,10 +131,9 @@ BEGIN
     daily_act AS (
         SELECT
             (a.occurred_at AT TIME ZONE 'Asia/Jakarta')::date AS day_key,
-            COUNT(DISTINCT a.id) FILTER (WHERE at.kpi_channel = 'VISIT')::int AS visit_cnt,
-            COUNT(DISTINCT a.id) FILTER (WHERE at.kpi_channel = 'CALL')::int AS call_cnt
-        FROM activities a
-        JOIN activity_types at ON at.id = a.activity_type_id
+            COUNT(DISTINCT a.id) FILTER (WHERE a.kpi_channel = 'VISIT')::int AS visit_cnt,
+            COUNT(DISTINCT a.id) FILTER (WHERE a.kpi_channel = 'CALL')::int AS call_cnt
+        FROM v_activity_enriched a
         WHERE a.performed_by IN (SELECT user_id FROM scoped_users)
           AND (a.occurred_at AT TIME ZONE 'Asia/Jakarta')::date BETWEEN v_start AND v_end
         GROUP BY 1
@@ -150,7 +147,7 @@ BEGIN
             (d::date = v_today) AS is_today,
             (EXTRACT(ISODOW FROM d) IN (6, 7)) AS is_weekend,
             CASE
-                WHEN EXTRACT(ISODOW FROM d) IN (6, 7) THEN 0
+                WHEN NOT fn_is_business_day(d::date) THEN 0
                 ELSE (
                     SELECT COUNT(*)::int
                     FROM kpi_users ku
@@ -174,88 +171,41 @@ BEGIN
         SELECT
             (
                 SELECT COUNT(*)::bigint
-                FROM leads l
+                FROM v_leads_enriched l
                 WHERE l.created_by IN (SELECT user_id FROM scoped_users)
                   AND (l.created_at AT TIME ZONE 'Asia/Jakarta')::date = v_today
             ) AS leads_created,
             (
                 SELECT COUNT(DISTINCT a.id)::bigint
-                FROM activities a
+                FROM v_activity_enriched a
                 WHERE a.performed_by IN (SELECT user_id FROM scoped_users)
                   AND (a.occurred_at AT TIME ZONE 'Asia/Jakarta')::date = v_today
             ) AS follow_up_activities,
             (
                 SELECT COUNT(DISTINCT la.lead_id)::bigint
-                FROM activities a
-                JOIN lead_activities la ON la.activity_id = a.id
-                WHERE a.performed_by IN (SELECT user_id FROM scoped_users)
-                  AND (a.occurred_at AT TIME ZONE 'Asia/Jakarta')::date = v_today
+                FROM v_lead_activity_details la
+                WHERE la.performed_by IN (SELECT user_id FROM scoped_users)
+                  AND (la.occurred_at AT TIME ZONE 'Asia/Jakarta')::date = v_today
             ) AS leads_followed_up
     ),
     scoped_leads_raw AS (
-        SELECT
-            l.id AS lead_id,
-            c.reference_no,
-            c.name AS client_name,
-            cc.name AS customer_category,
-            cc.is_priority AS cat_is_priority,
-            lt.name AS leads_type,
-            seg.name AS segment,
-            p.name AS product,
-            l.amount,
-            sc.code AS status_class_code,
-            st.code AS status_code,
-            st.name AS status_name,
-            st.outcome_type,
-            l.due_date,
-            l.closed_at,
-            l.created_at,
+        SELECT l.lead_id,
+            l.reference_no,l.client_name,l.customer_category,l.is_priority_customer AS cat_is_priority,
+            l.leads_type,l.segment,l.product,l.amount,l.status_class_code,l.status_code,l.status_name,l.outcome_type,
+            l.due_date,l.closed_at,l.created_at,
             (l.created_at AT TIME ZONE 'Asia/Jakarta')::date AS created_date_key,
-            COALESCE((l.closed_at AT TIME ZONE 'Asia/Jakarta')::date, (l.created_at AT TIME ZONE 'Asia/Jakarta')::date) AS close_date_key,
-            (sc.code <> 'CLOSED' AND l.due_date IS NOT NULL AND l.due_date < v_today) AS is_overdue,
-            (sc.code = 'CLOSED' AND st.outcome_type = 'SYSTEM') AS is_closed_by_system,
-            (sc.code = 'CLOSED' AND st.outcome_type = 'WON') AS is_closed_won,
-            (
-                cc.is_priority
-                OR p.name ~* '(prioritas|priority)'
-                OR seg.name ~* '(prioritas|priority)'
-                OR lt.name ~* '(prioritas|priority)'
-            ) AS is_priority_customer,
-            EXISTS (
-                SELECT 1
-                FROM lead_activities la_t
-                JOIN activities a_t ON a_t.id = la_t.activity_id
-                WHERE la_t.lead_id = l.id
-                  AND (a_t.occurred_at AT TIME ZONE 'Asia/Jakarta')::date = v_today
-            ) AS actioned_today,
-            fn_sanitize_location(vis.location_address) AS last_visit_location
-        FROM leads l
-        JOIN customers c ON c.id = l.customer_id
-        JOIN customer_categories cc ON cc.id = c.customer_category_id
-        JOIN segments seg ON seg.id = l.segment_id
-        JOIN products p ON p.id = l.product_id
-        JOIN lead_types lt ON lt.id = l.lead_type_id
-        JOIN statuses st ON st.id = l.current_status_id
-        JOIN status_classes sc ON sc.id = st.status_class_id
-        LEFT JOIN LATERAL (
-            SELECT a.location_address
-            FROM lead_activities la
-            JOIN activities a ON a.id = la.activity_id
-            WHERE la.lead_id = l.id
-              AND NULLIF(BTRIM(COALESCE(a.location_address, '')), '') IS NOT NULL
-            ORDER BY a.occurred_at DESC, a.created_at DESC
-            LIMIT 1
-        ) vis ON TRUE
-        WHERE (
-            (NOT v_is_supervisor AND l.assigned_to_user_id = p_actor)
-            OR (
-                v_is_supervisor AND (
-                    l.assigned_to_user_id IN (SELECT user_id FROM owner_ids)
-                    OR l.organization_unit_id IN (SELECT unit_id FROM scoped_units)
-                )
-            )
-        )
+            COALESCE((l.closed_at AT TIME ZONE 'Asia/Jakarta')::date,(l.created_at AT TIME ZONE 'Asia/Jakarta')::date) AS close_date_key,
+            (l.status_class_code<>'CLOSED' AND l.due_date IS NOT NULL AND l.due_date<v_today) AS is_overdue,
+            l.is_closed_by_system,l.is_closed_won,l.is_priority_customer,
+            EXISTS(SELECT 1 FROM v_lead_activity_details la WHERE la.lead_id=l.lead_id
+                   AND (la.occurred_at AT TIME ZONE 'Asia/Jakarta')::date=v_today) AS actioned_today,
+            fn_sanitize_location(l.last_visit_location) AS last_visit_location
+        FROM v_leads_enriched l
+        WHERE ((NOT v_is_supervisor AND l.assigned_to_user_id=p_actor)
+          OR (v_is_supervisor AND (l.assigned_to_user_id IN (SELECT user_id FROM owner_ids)
+              OR l.organization_unit_id IN (SELECT unit_id FROM scoped_units))))
     ),
+    lead_rate_stats AS (SELECT fn_lead_rates(array_agg(lead_id),v_end) rates FROM scoped_leads_raw),
     period_leads AS (
         SELECT *
         FROM scoped_leads_raw sl
@@ -269,7 +219,8 @@ BEGIN
             COUNT(*) FILTER (WHERE status_class_code = 'CLOSED')::int AS closed_count,
             COUNT(*) FILTER (WHERE is_closed_won)::int AS closed_won_count,
             COUNT(*) FILTER (WHERE is_closed_won AND close_date_key BETWEEN v_start AND v_end)::int AS range_closed_won_count,
-            COUNT(*) FILTER (WHERE status_class_code = 'CLOSED' AND NOT is_closed_by_system AND NOT is_closed_won)::int AS closed_lost_count,
+            COUNT(*) FILTER (WHERE fn_closed_result_class(status_class_code,outcome_type)='LOST')::int AS closed_lost_count,
+            COUNT(*) FILTER (WHERE fn_closed_result_class(status_class_code,outcome_type)='NEUTRAL')::int AS closed_neutral_count,
             COUNT(*) FILTER (WHERE is_overdue)::int AS overdue_count,
             COUNT(*) FILTER (WHERE is_closed_by_system)::int AS closed_by_system_count,
             COUNT(*) FILTER (WHERE status_class_code = 'PENDING' AND NOT is_overdue)::int AS pending_count,
@@ -277,7 +228,8 @@ BEGIN
             COALESCE(SUM(amount) FILTER (WHERE is_closed_won), 0)::numeric(20,2) AS closed_won_amount,
             COALESCE(SUM(amount) FILTER (WHERE is_closed_won AND close_date_key BETWEEN v_start AND v_end), 0)::numeric(20,2) AS range_closed_won_amount,
             COALESCE(SUM(amount) FILTER (WHERE status_class_code <> 'CLOSED'), 0)::numeric(20,2) AS active_pipeline_amount,
-            COALESCE(SUM(amount) FILTER (WHERE status_class_code = 'CLOSED' AND NOT is_closed_by_system AND NOT is_closed_won), 0)::numeric(20,2) AS closed_lost_amount,
+            COALESCE(SUM(amount) FILTER (WHERE fn_closed_result_class(status_class_code,outcome_type)='LOST'), 0)::numeric(20,2) AS closed_lost_amount,
+            COALESCE(SUM(amount) FILTER(WHERE fn_closed_result_class(status_class_code,outcome_type)='NEUTRAL'),0)::numeric(20,2) AS closed_neutral_amount,
             COALESCE(SUM(amount) FILTER (WHERE is_closed_by_system), 0)::numeric(20,2) AS closed_by_system_amount,
             COALESCE(SUM(amount) FILTER (WHERE status_class_code = 'PENDING' AND NOT is_overdue), 0)::numeric(20,2) AS pending_amount,
             COALESCE(SUM(amount) FILTER (WHERE status_class_code = 'OPEN' AND NOT is_overdue), 0)::numeric(20,2) AS open_amount,
@@ -390,17 +342,18 @@ BEGIN
     actor_targets AS (
         SELECT COALESCE(jsonb_agg(
             jsonb_build_object(
-                'targetId', t.id,
+                'targetId', t.target_id,
                 'name', t.name,
                 'targetValue', t.target_value,
                 'description', t.description
             ) ORDER BY t.name
         ), '[]'::jsonb) AS targets_json
-        FROM user_targets ut
-        JOIN targets t ON t.id = ut.target_id AND t.is_active = TRUE
-        WHERE ut.user_id = p_actor
+        FROM v_user_targets t
+        WHERE t.user_id = p_actor
     )
     SELECT jsonb_build_object(
+        'leadRates', (SELECT rates FROM lead_rate_stats),
+        'workingDayStats', fn_calendar_coverage(v_start,v_end) || jsonb_build_object('calendarDays',v_range_days,'businessDays',v_working_days,'effectiveDays',(SELECT man_working_days FROM kpi_meta)),
         'startDate', v_start,
         'endDate', v_end,
         'rangeDays', v_range_days,
@@ -410,14 +363,14 @@ BEGIN
         'totalCalls', (SELECT total_calls FROM act_totals),
         'totalVisits', (SELECT total_visits FROM act_totals),
         'avgCallPerDay', CASE
-            WHEN (SELECT man_working_days FROM kpi_meta) > 0
+            WHEN (fn_calendar_coverage(v_start,v_end)->>'dataComplete')::boolean AND (SELECT man_working_days FROM kpi_meta) > 0
                 THEN ROUND((SELECT total_calls FROM act_totals)::numeric / (SELECT man_working_days FROM kpi_meta)::numeric, 1)::double precision
-            ELSE 0.0::double precision
+            ELSE NULL::double precision
         END,
         'avgVisitPerDay', CASE
-            WHEN (SELECT man_working_days FROM kpi_meta) > 0
+            WHEN (fn_calendar_coverage(v_start,v_end)->>'dataComplete')::boolean AND (SELECT man_working_days FROM kpi_meta) > 0
                 THEN ROUND((SELECT total_visits FROM act_totals)::numeric / (SELECT man_working_days FROM kpi_meta)::numeric, 1)::double precision
-            ELSE 0.0::double precision
+            ELSE NULL::double precision
         END,
         'callTargetPerDay', v_call_target,
         'visitTargetPerDay', v_visit_target,
@@ -473,7 +426,7 @@ BEGIN
                 'activeCount', la.active_count,
                 'closedCount', la.closed_count,
                 'closedWonCount', la.closed_won_count,
-                'closedLostCount', la.closed_lost_count,
+                'closedLostCount', la.closed_lost_count, 'closedNeutralCount', la.closed_neutral_count,
                 'closedBySystemCount', la.closed_by_system_count,
                 'overdueCount', la.overdue_count,
                 'pendingCount', la.pending_count,
@@ -481,11 +434,7 @@ BEGIN
                 'activePipelineAmount', la.active_pipeline_amount,
                 'closedWonAmount', la.closed_won_amount,
                 'totalPipeline', (la.active_pipeline_amount + la.closed_won_amount),
-                'successRate', CASE
-                    WHEN la.total_leads > 0
-                        THEN ROUND((la.closed_won_count::numeric * 100.0) / la.total_leads::numeric, 1)::double precision
-                    ELSE 0.0::double precision
-                END,
+                'successRate', (SELECT (rates#>>'{successRate,percent}')::numeric FROM lead_rate_stats),
                 'segments', jsonb_build_array(
                     jsonb_build_object(
                         'key', 'closed',
@@ -524,23 +473,15 @@ BEGIN
                         'pct', CASE WHEN la.total_leads > 0 THEN ROUND((la.overdue_count::numeric * 100.0) / la.total_leads::numeric)::int ELSE 0 END
                     ),
                     jsonb_build_object(
-                        'key', 'closed-system',
-                        'label', 'Closed By System',
-                        'shortLabel', 'System',
-                        'color', '#64748B',
-                        'count', la.closed_by_system_count,
-                        'amount', la.closed_by_system_amount,
-                        'pct', CASE WHEN la.total_leads > 0 THEN ROUND((la.closed_by_system_count::numeric * 100.0) / la.total_leads::numeric)::int ELSE 0 END
-                    ),
-                    jsonb_build_object(
                         'key', 'closed-lost',
-                        'label', 'Tidak Lanjut / Batal',
-                        'shortLabel', 'Tidak Lanjut',
+                        'label', 'Closed Lost (termasuk System)',
+                        'shortLabel', 'Closed Lost',
                         'color', '#9CA3AF',
                         'count', la.closed_lost_count,
                         'amount', la.closed_lost_amount,
                         'pct', CASE WHEN la.total_leads > 0 THEN ROUND((la.closed_lost_count::numeric * 100.0) / la.total_leads::numeric)::int ELSE 0 END
-                    )
+                    ),
+                    jsonb_build_object('key','closed-neutral','label','Selesai aktivitas','shortLabel','Selesai','color','#94A3B8','count',la.closed_neutral_count,'amount',la.closed_neutral_amount,'pct',CASE WHEN la.total_leads>0 THEN round(100.0*la.closed_neutral_count/la.total_leads)::int ELSE 0 END)
                 )
             )
             FROM lead_agg la
@@ -594,9 +535,7 @@ BEGIN
         'downlineSummary', COALESCE(v_team_json->'members', '[]'::jsonb),
         'targets', (SELECT targets_json FROM actor_targets),
         'unreadContentCount', COALESCE((
-            SELECT COUNT(*)::int
-            FROM content_deliveries cd
-            WHERE cd.user_id = p_actor AND cd.is_read = FALSE
+            SELECT unread_count FROM v_user_unread_counts cd WHERE cd.user_id = p_actor
         ), 0)
     ) INTO v_result;
 

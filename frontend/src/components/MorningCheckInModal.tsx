@@ -53,6 +53,7 @@ export function MorningCheckInModal({
   });
   const [now, setNow] = useState<Date>(() => new Date());
   const [locationName, setLocationName] = useState<string>('');
+  const [coordinates,setCoordinates]=useState<{latitude:number;longitude:number}>();
   const [locState, setLocState] = useState<'idle' | 'loading' | 'verified' | 'fallback'>('idle');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -71,8 +72,9 @@ export function MorningCheckInModal({
   );
 
   const detectLocation = useCallback(() => {
+    setCoordinates(undefined); setError('');
     if (!navigator.geolocation) {
-      setLocState('fallback');
+      setLocState('fallback'); setError('Browser tidak mendukung lokasi. Gunakan browser yang mendukung GPS.');
       return;
     }
     setLocState('loading');
@@ -80,6 +82,9 @@ export function MorningCheckInModal({
       async (pos) => {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) { setLocState('fallback'); return; }
+        setCoordinates({latitude:lat,longitude:lng});
+        setLocationName('Lokasi GPS terverifikasi'); setLocState('verified');
         try {
           const resp = await fetch(
             `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&namedetails=1`,
@@ -114,10 +119,10 @@ export function MorningCheckInModal({
         } catch {
           // Graceful fallback without ever showing raw coordinates
         }
-        setLocState('fallback');
+        setLocationName('Lokasi GPS terverifikasi'); setLocState('verified');
       },
       () => {
-        setLocState('fallback');
+        setCoordinates(undefined); setError('Izinkan akses lokasi dan aktifkan GPS sebelum absen.'); setLocState('fallback');
       },
       { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 }
     );
@@ -141,7 +146,7 @@ export function MorningCheckInModal({
   const resolvedLocation =
     locState === 'loading'
       ? 'Mendeteksi lokasi check-in...'
-      : sanitizeLocationDisplay(locationName || fallbackLabel, fallbackLabel);
+      : !coordinates ? 'Izin lokasi diperlukan sebelum check-in' : sanitizeLocationDisplay(locationName || 'Lokasi GPS terverifikasi', 'Lokasi GPS terverifikasi');
 
   const activityTargetLabel = useMemo(() => {
     const actTarget = (user.targets || []).find((t) => /aktivitas|activity/i.test(t.name));
@@ -160,9 +165,10 @@ export function MorningCheckInModal({
       return;
     }
 
+    if (!coordinates || locState!=='verified') { setError('Izin lokasi dan koordinat GPS wajib sebelum absen.'); return; }
     setSubmitting(true);
     try {
-      const savedApi = await api.checkIn(selectedMode);
+      const savedApi = await api.checkIn(selectedMode, {...coordinates,locationName:locationName || 'Lokasi GPS terverifikasi'});
       const cleanLoc = sanitizeLocationDisplay(locationName || fallbackLabel, fallbackLabel);
       onCheckedIn(savedApi, cleanLoc);
     } catch (err: unknown) {
@@ -323,7 +329,7 @@ export function MorningCheckInModal({
           <button
             type="button"
             onClick={handleConfirm}
-            disabled={submitting}
+            disabled={submitting || ((selectedMode==='WFO' || selectedMode==='WFH') && (!coordinates || locState!=='verified'))}
             className="w-full min-h-[48px] sm:min-h-[46px] px-4 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[14px] font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
           >
             <span>{submitting ? 'Menyimpan...' : ctaLabel}</span>

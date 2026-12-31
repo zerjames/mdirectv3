@@ -4,6 +4,7 @@
 package com.muamalat.mdirect.jooq.generated.tables;
 
 
+import com.muamalat.mdirect.jooq.generated.Indexes;
 import com.muamalat.mdirect.jooq.generated.Keys;
 import com.muamalat.mdirect.jooq.generated.Public;
 import com.muamalat.mdirect.jooq.generated.tables.CustomerCategories.CustomerCategoriesPath;
@@ -17,9 +18,11 @@ import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
+import org.jooq.Check;
 import org.jooq.Condition;
 import org.jooq.Field;
 import org.jooq.ForeignKey;
+import org.jooq.Index;
 import org.jooq.InverseForeignKey;
 import org.jooq.Name;
 import org.jooq.Path;
@@ -35,6 +38,7 @@ import org.jooq.TableField;
 import org.jooq.TableOptions;
 import org.jooq.UniqueKey;
 import org.jooq.impl.DSL;
+import org.jooq.impl.Internal;
 import org.jooq.impl.SQLDataType;
 import org.jooq.impl.TableImpl;
 
@@ -89,6 +93,11 @@ public class Customers extends TableImpl<Record> {
      * The column <code>public.customers.updated_at</code>.
      */
     public final TableField<Record, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("CURRENT_TIMESTAMP"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
+
+    /**
+     * The column <code>public.customers.avatar_object_key</code>.
+     */
+    public final TableField<Record, String> AVATAR_OBJECT_KEY = createField(DSL.name("avatar_object_key"), SQLDataType.CLOB, this, "");
 
     private Customers(Name alias, Table<Record> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
@@ -158,6 +167,11 @@ public class Customers extends TableImpl<Record> {
     }
 
     @Override
+    public List<Index> getIndexes() {
+        return Arrays.asList(Indexes.IDX_CUSTOMERS_CATEGORY, Indexes.IDX_CUSTOMERS_NAME_TRGM, Indexes.IDX_CUSTOMERS_REF_TRGM);
+    }
+
+    @Override
     public UniqueKey<Record> getPrimaryKey() {
         return Keys.CUSTOMERS_PKEY;
     }
@@ -216,6 +230,13 @@ public class Customers extends TableImpl<Record> {
      */
     public SegmentsPath segments() {
         return customerSegments().segments();
+    }
+
+    @Override
+    public List<Check<Record>> getChecks() {
+        return Arrays.asList(
+            Internal.createCheck(this, DSL.name("customer_avatar_key_valid"), "(((avatar_object_key IS NULL) OR valid_object_keys(ARRAY[avatar_object_key])))", true)
+        );
     }
 
     @Override

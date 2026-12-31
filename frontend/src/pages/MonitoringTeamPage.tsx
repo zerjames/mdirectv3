@@ -241,6 +241,7 @@ export function MonitoringTeamPage({
 
   return (
     <div className="space-y-3 min-w-0">
+      {data?.workingDayStats && !data.workingDayStats.dataComplete && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[12px] text-amber-800">Data hari libur {data.workingDayStats.missingYears.join(', ')} belum lengkap. Average ditampilkan sebagai —.</p>}
       {bulkNotice && (
         <div className="bg-emerald-50 border border-emerald-200 rounded-[10px] px-4 py-3 flex items-start justify-between gap-3 text-[12px] text-emerald-800 font-medium">
           <div className="flex items-start gap-2 min-w-0">
@@ -530,7 +531,7 @@ export function MonitoringTeamPage({
                               {b.totalClosedWon} Won
                             </span>
                             {' · '}
-                            <span>{b.totalClosedLost} Lost</span>
+                            <span>{b.totalClosedLost} Lost · {b.totalClosedNeutral || 0} Selesai</span>
                           </div>
                         </td>
 
@@ -595,7 +596,7 @@ export function MonitoringTeamPage({
                           {b.totalClosedWon} Won
                         </strong>
                         {' · '}
-                        {b.totalClosedLost} Lost)
+                        {b.totalClosedLost} Lost · {b.totalClosedNeutral || 0} Selesai)
                       </span>
                     </div>
                   </div>
@@ -714,7 +715,7 @@ export function MonitoringTeamPage({
                               {m.closedWon} Won
                             </span>
                             {' · '}
-                            <span>{m.closedLost} Lost</span>
+                            <span>{m.closedLost} Lost · {m.closedNeutral || 0} Selesai</span>
                           </div>
                         </td>
 
@@ -844,7 +845,7 @@ export function MonitoringTeamPage({
                             {m.closedWon} Won
                           </strong>
                           {' · '}
-                          {m.closedLost} Lost)
+                          {m.closedLost} Lost · {m.closedNeutral || 0} Selesai)
                         </span>
                       </div>
                     </div>

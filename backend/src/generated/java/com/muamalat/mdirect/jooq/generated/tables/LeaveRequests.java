@@ -211,7 +211,7 @@ public class LeaveRequests extends TableImpl<Record> {
 
     @Override
     public List<Index> getIndexes() {
-        return Arrays.asList(Indexes.LEAVE_REQUEST_QUEUE);
+        return Arrays.asList(Indexes.IDX_LEAVE_CALENDAR_USER_DATES, Indexes.LEAVE_REQUEST_QUEUE);
     }
 
     @Override

@@ -17,6 +17,7 @@ function calcLeaveDaysInclusive(startKey: string, endKey: string): number {
 interface MyLeavesPageProps {
   user: User;
   initialTab?: 'my' | 'approvals';
+  initialStartDate?: string;
   onBack: () => void;
   onAttendanceRefresh?: () => void;
 }
@@ -24,6 +25,7 @@ interface MyLeavesPageProps {
 export function MyLeavesPage({
   user,
   initialTab = 'my',
+  initialStartDate,
   onBack,
   onAttendanceRefresh,
 }: MyLeavesPageProps) {
@@ -34,8 +36,8 @@ export function MyLeavesPage({
   const [approvalFilter, setApprovalFilter] = useState<'pending' | 'processed'>('pending');
   const [leaveTypes, setLeaveTypes] = useState<MasterItem[]>([]);
   const [leaveTypeId, setLeaveTypeId] = useState('');
-  const [startDate, setStartDate] = useState(todayWib);
-  const [endDate, setEndDate] = useState(todayWib);
+  const [startDate, setStartDate] = useState(initialStartDate || todayWib);
+  const [endDate, setEndDate] = useState(initialStartDate || todayWib);
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [decidingId, setDecidingId] = useState<string | null>(null);

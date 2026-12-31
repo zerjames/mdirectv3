@@ -267,7 +267,8 @@ export function formatShortTrendDateID(key: string): { label: string; fullDate: 
   };
 }
 
-export function formatDecimalID(value: number): string {
+export function formatDecimalID(value: number | null | undefined): string {
+  if (value == null) return '—';
   return new Intl.NumberFormat('id-ID', {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,

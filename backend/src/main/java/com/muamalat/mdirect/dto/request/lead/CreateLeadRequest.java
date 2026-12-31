@@ -15,4 +15,4 @@ public record CreateLeadRequest(
     @JsonAlias("leadsType") String leadTypeId,
     @DecimalMin("0") BigDecimal amount,
     @Pattern(regexp = "[A-Za-z]{3}") String currencyCode,
-    String remarks) {}
+    String remarks, UUID channelId) {}

@@ -108,7 +108,7 @@ public class LeadService {
       String startDate,
       String endDate,
       String groupBy,
-      String sort) {
+      String sort, String channel) {
     var accessScope = access.scope(actor);
     String normalizedScope =
         scopeParam == null || scopeParam.isBlank()
@@ -148,8 +148,27 @@ public class LeadService {
             parseDate(endDate),
             groupBy,
             sort,
-            LocalDate.now(clock));
-    return parseJson(raw);
+            LocalDate.now(clock), channel);
+    return mapper.customerPhotos(parseJson(raw));
+  }
+
+  @Transactional(readOnly=true)
+  public Map<String,Object> selection(UUID actor,String query,UUID customer,List<UUID> ids,int page,int size) {
+    users.requireActive(actor);
+    if(page<0 || page>100000 || size<1 || size>50) throw BusinessException.badRequest("Paginasi tidak valid.");
+    var rows=queries.selection(actor,query,customer,ids,page,size,LocalDate.now(clock));
+    var groups=new LinkedHashMap<UUID,Map<String,Object>>();
+    for(var row:rows) {
+      var group=groups.computeIfAbsent(row.customerId(),id -> {
+        var result=new LinkedHashMap<String,Object>(); result.put("customerId",id);
+        result.put("clientName",row.clientName()); result.put("referenceNo",row.referenceNo());
+        result.put("leads",new ArrayList<LeadResponse>()); return result;
+      });
+      @SuppressWarnings("unchecked") var selected=(List<LeadResponse>)group.get("leads"); selected.add(mapper.response(row));
+    }
+    var customers=new ArrayList<>(groups.values()); boolean more=customers.size()>size;
+    if(more) customers.remove(customers.size()-1);
+    return Map.of("customers",customers,"hasMore",more,"page",page);
   }
 
   @Transactional(readOnly = true)
@@ -184,7 +203,13 @@ public class LeadService {
             request.amount(),
             request.remarks(),
             LocalDate.now(clock),
-            clock.instant());
+            clock.instant(), request.channelId());
+    return response(id);
+  }
+
+  @Transactional
+  public LeadResponse update(UUID actor, UUID id, CreateLeadRequest request) {
+    leads.updateDetails(actor, id, request, LocalDate.now(clock), clock.instant());
     return response(id);
   }
 

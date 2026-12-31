@@ -7,6 +7,7 @@ package com.muamalat.mdirect.jooq.generated;
 import com.muamalat.mdirect.jooq.generated.tables.Activities;
 import com.muamalat.mdirect.jooq.generated.tables.ActivityTypes;
 import com.muamalat.mdirect.jooq.generated.tables.Attendance;
+import com.muamalat.mdirect.jooq.generated.tables.CalendarHolidays;
 import com.muamalat.mdirect.jooq.generated.tables.ContentCategories;
 import com.muamalat.mdirect.jooq.generated.tables.ContentDeliveries;
 import com.muamalat.mdirect.jooq.generated.tables.ContentItems;
@@ -15,7 +16,12 @@ import com.muamalat.mdirect.jooq.generated.tables.ContentTypes;
 import com.muamalat.mdirect.jooq.generated.tables.CustomerCategories;
 import com.muamalat.mdirect.jooq.generated.tables.CustomerSegments;
 import com.muamalat.mdirect.jooq.generated.tables.Customers;
+import com.muamalat.mdirect.jooq.generated.tables.FnActorDescendants;
+import com.muamalat.mdirect.jooq.generated.tables.FnActorMonitoredUsers;
+import com.muamalat.mdirect.jooq.generated.tables.FnActorScopedUnits;
+import com.muamalat.mdirect.jooq.generated.tables.HolidayCalendarYears;
 import com.muamalat.mdirect.jooq.generated.tables.LeadActivities;
+import com.muamalat.mdirect.jooq.generated.tables.LeadChannels;
 import com.muamalat.mdirect.jooq.generated.tables.LeadComments;
 import com.muamalat.mdirect.jooq.generated.tables.LeadEventTypes;
 import com.muamalat.mdirect.jooq.generated.tables.LeadEvents;
@@ -30,6 +36,7 @@ import com.muamalat.mdirect.jooq.generated.tables.Positions;
 import com.muamalat.mdirect.jooq.generated.tables.Products;
 import com.muamalat.mdirect.jooq.generated.tables.Roles;
 import com.muamalat.mdirect.jooq.generated.tables.Segments;
+import com.muamalat.mdirect.jooq.generated.tables.SourceLead;
 import com.muamalat.mdirect.jooq.generated.tables.StatusClasses;
 import com.muamalat.mdirect.jooq.generated.tables.Statuses;
 import com.muamalat.mdirect.jooq.generated.tables.Targets;
@@ -38,7 +45,20 @@ import com.muamalat.mdirect.jooq.generated.tables.UserMonitoringScopes;
 import com.muamalat.mdirect.jooq.generated.tables.UserRoles;
 import com.muamalat.mdirect.jooq.generated.tables.UserTargets;
 import com.muamalat.mdirect.jooq.generated.tables.Users;
+import com.muamalat.mdirect.jooq.generated.tables.VLeadPipeline;
+import com.muamalat.mdirect.jooq.generated.tables.VLeadsEnriched;
+import com.muamalat.mdirect.jooq.generated.tables.VLeadsReport;
+import com.muamalat.mdirect.jooq.generated.tables.VLeaveRequestsEnriched;
+import com.muamalat.mdirect.jooq.generated.tables.VUserProfiles;
+import com.muamalat.mdirect.jooq.generated.tables.VVisitPoints;
 import com.muamalat.mdirect.jooq.generated.tables.WorkModes;
+
+import java.util.UUID;
+
+import org.jooq.Configuration;
+import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.Result;
 
 
 /**
@@ -61,6 +81,11 @@ public class Tables {
      * The table <code>public.attendance</code>.
      */
     public static final Attendance ATTENDANCE = Attendance.ATTENDANCE;
+
+    /**
+     * The table <code>public.calendar_holidays</code>.
+     */
+    public static final CalendarHolidays CALENDAR_HOLIDAYS = CalendarHolidays.CALENDAR_HOLIDAYS;
 
     /**
      * The table <code>public.content_categories</code>.
@@ -103,9 +128,136 @@ public class Tables {
     public static final Customers CUSTOMERS = Customers.CUSTOMERS;
 
     /**
+     * The table <code>public.fn_actor_descendants</code>.
+     */
+    public static final FnActorDescendants FN_ACTOR_DESCENDANTS = FnActorDescendants.FN_ACTOR_DESCENDANTS;
+
+    /**
+     * Call <code>public.fn_actor_descendants</code>.
+     */
+    public static Result<Record> FN_ACTOR_DESCENDANTS(
+          Configuration configuration
+        , UUID pActor
+    ) {
+        return configuration.dsl().selectFrom(com.muamalat.mdirect.jooq.generated.tables.FnActorDescendants.FN_ACTOR_DESCENDANTS.call(
+              pActor
+        )).fetch();
+    }
+
+    /**
+     * Get <code>public.fn_actor_descendants</code> as a table.
+     */
+    public static FnActorDescendants FN_ACTOR_DESCENDANTS(
+          UUID pActor
+    ) {
+        return com.muamalat.mdirect.jooq.generated.tables.FnActorDescendants.FN_ACTOR_DESCENDANTS.call(
+            pActor
+        );
+    }
+
+    /**
+     * Get <code>public.fn_actor_descendants</code> as a table.
+     */
+    public static FnActorDescendants FN_ACTOR_DESCENDANTS(
+          Field<UUID> pActor
+    ) {
+        return com.muamalat.mdirect.jooq.generated.tables.FnActorDescendants.FN_ACTOR_DESCENDANTS.call(
+            pActor
+        );
+    }
+
+    /**
+     * The table <code>public.fn_actor_monitored_users</code>.
+     */
+    public static final FnActorMonitoredUsers FN_ACTOR_MONITORED_USERS = FnActorMonitoredUsers.FN_ACTOR_MONITORED_USERS;
+
+    /**
+     * Call <code>public.fn_actor_monitored_users</code>.
+     */
+    public static Result<Record> FN_ACTOR_MONITORED_USERS(
+          Configuration configuration
+        , UUID pActor
+    ) {
+        return configuration.dsl().selectFrom(com.muamalat.mdirect.jooq.generated.tables.FnActorMonitoredUsers.FN_ACTOR_MONITORED_USERS.call(
+              pActor
+        )).fetch();
+    }
+
+    /**
+     * Get <code>public.fn_actor_monitored_users</code> as a table.
+     */
+    public static FnActorMonitoredUsers FN_ACTOR_MONITORED_USERS(
+          UUID pActor
+    ) {
+        return com.muamalat.mdirect.jooq.generated.tables.FnActorMonitoredUsers.FN_ACTOR_MONITORED_USERS.call(
+            pActor
+        );
+    }
+
+    /**
+     * Get <code>public.fn_actor_monitored_users</code> as a table.
+     */
+    public static FnActorMonitoredUsers FN_ACTOR_MONITORED_USERS(
+          Field<UUID> pActor
+    ) {
+        return com.muamalat.mdirect.jooq.generated.tables.FnActorMonitoredUsers.FN_ACTOR_MONITORED_USERS.call(
+            pActor
+        );
+    }
+
+    /**
+     * The table <code>public.fn_actor_scoped_units</code>.
+     */
+    public static final FnActorScopedUnits FN_ACTOR_SCOPED_UNITS = FnActorScopedUnits.FN_ACTOR_SCOPED_UNITS;
+
+    /**
+     * Call <code>public.fn_actor_scoped_units</code>.
+     */
+    public static Result<Record> FN_ACTOR_SCOPED_UNITS(
+          Configuration configuration
+        , UUID pActor
+    ) {
+        return configuration.dsl().selectFrom(com.muamalat.mdirect.jooq.generated.tables.FnActorScopedUnits.FN_ACTOR_SCOPED_UNITS.call(
+              pActor
+        )).fetch();
+    }
+
+    /**
+     * Get <code>public.fn_actor_scoped_units</code> as a table.
+     */
+    public static FnActorScopedUnits FN_ACTOR_SCOPED_UNITS(
+          UUID pActor
+    ) {
+        return com.muamalat.mdirect.jooq.generated.tables.FnActorScopedUnits.FN_ACTOR_SCOPED_UNITS.call(
+            pActor
+        );
+    }
+
+    /**
+     * Get <code>public.fn_actor_scoped_units</code> as a table.
+     */
+    public static FnActorScopedUnits FN_ACTOR_SCOPED_UNITS(
+          Field<UUID> pActor
+    ) {
+        return com.muamalat.mdirect.jooq.generated.tables.FnActorScopedUnits.FN_ACTOR_SCOPED_UNITS.call(
+            pActor
+        );
+    }
+
+    /**
+     * The table <code>public.holiday_calendar_years</code>.
+     */
+    public static final HolidayCalendarYears HOLIDAY_CALENDAR_YEARS = HolidayCalendarYears.HOLIDAY_CALENDAR_YEARS;
+
+    /**
      * The table <code>public.lead_activities</code>.
      */
     public static final LeadActivities LEAD_ACTIVITIES = LeadActivities.LEAD_ACTIVITIES;
+
+    /**
+     * The table <code>public.lead_channels</code>.
+     */
+    public static final LeadChannels LEAD_CHANNELS = LeadChannels.LEAD_CHANNELS;
 
     /**
      * The table <code>public.lead_comments</code>.
@@ -178,6 +330,11 @@ public class Tables {
     public static final Segments SEGMENTS = Segments.SEGMENTS;
 
     /**
+     * The table <code>public.source_lead</code>.
+     */
+    public static final SourceLead SOURCE_LEAD = SourceLead.SOURCE_LEAD;
+
+    /**
      * The table <code>public.status_classes</code>.
      */
     public static final StatusClasses STATUS_CLASSES = StatusClasses.STATUS_CLASSES;
@@ -216,6 +373,36 @@ public class Tables {
      * The table <code>public.users</code>.
      */
     public static final Users USERS = Users.USERS;
+
+    /**
+     * The table <code>public.v_lead_pipeline</code>.
+     */
+    public static final VLeadPipeline V_LEAD_PIPELINE = VLeadPipeline.V_LEAD_PIPELINE;
+
+    /**
+     * The table <code>public.v_leads_enriched</code>.
+     */
+    public static final VLeadsEnriched V_LEADS_ENRICHED = VLeadsEnriched.V_LEADS_ENRICHED;
+
+    /**
+     * The table <code>public.v_leads_report</code>.
+     */
+    public static final VLeadsReport V_LEADS_REPORT = VLeadsReport.V_LEADS_REPORT;
+
+    /**
+     * The table <code>public.v_leave_requests_enriched</code>.
+     */
+    public static final VLeaveRequestsEnriched V_LEAVE_REQUESTS_ENRICHED = VLeaveRequestsEnriched.V_LEAVE_REQUESTS_ENRICHED;
+
+    /**
+     * The table <code>public.v_user_profiles</code>.
+     */
+    public static final VUserProfiles V_USER_PROFILES = VUserProfiles.V_USER_PROFILES;
+
+    /**
+     * The table <code>public.v_visit_points</code>.
+     */
+    public static final VVisitPoints V_VISIT_POINTS = VVisitPoints.V_VISIT_POINTS;
 
     /**
      * The table <code>public.work_modes</code>.

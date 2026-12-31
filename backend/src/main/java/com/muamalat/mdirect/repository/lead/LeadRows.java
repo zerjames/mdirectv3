@@ -13,6 +13,9 @@ final class LeadRows {
     return new LeadView(
         uuid(r, "leadId"),
         uuid(r, "customerId"),
+        uuid(r, "customerCategoryId"),
+        uuid(r, "segmentId"),
+        uuid(r, "productId"),
         r.getString("referenceNo"),
         r.getString("clientName"),
         r.getString("customerCategory"),
@@ -50,7 +53,8 @@ final class LeadRows {
         r.getString("closedResult"),
         instant(r, "createdAt"),
         r.getBoolean("isOverdue"),
-        r.getBoolean("isClosedBySystem"));
+        r.getBoolean("isClosedBySystem"), r.getString("source"), r.getString("sourceCode"),
+        uuid(r,"channelId"), r.getString("channel"), r.getString("channelCode"), uuid(r,"sourceLeadId"), r.getString("outcomeType"), r.getString("outcomeLabel"),r.getString("customerAvatarObjectKey"));
   }
 
   static ActivityView activity(ResultSet r, int index) throws SQLException {

@@ -17,6 +17,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
+import org.jooq.Check;
 import org.jooq.Condition;
 import org.jooq.Field;
 import org.jooq.ForeignKey;
@@ -35,6 +36,7 @@ import org.jooq.TableField;
 import org.jooq.TableOptions;
 import org.jooq.UniqueKey;
 import org.jooq.impl.DSL;
+import org.jooq.impl.Internal;
 import org.jooq.impl.SQLDataType;
 import org.jooq.impl.TableImpl;
 
@@ -94,6 +96,21 @@ public class Attendance extends TableImpl<Record> {
      * The column <code>public.attendance.updated_at</code>.
      */
     public final TableField<Record, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("CURRENT_TIMESTAMP"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
+
+    /**
+     * The column <code>public.attendance.latitude</code>.
+     */
+    public final TableField<Record, Double> LATITUDE = createField(DSL.name("latitude"), SQLDataType.DOUBLE, this, "");
+
+    /**
+     * The column <code>public.attendance.longitude</code>.
+     */
+    public final TableField<Record, Double> LONGITUDE = createField(DSL.name("longitude"), SQLDataType.DOUBLE, this, "");
+
+    /**
+     * The column <code>public.attendance.location_name</code>.
+     */
+    public final TableField<Record, String> LOCATION_NAME = createField(DSL.name("location_name"), SQLDataType.CLOB, this, "");
 
     private Attendance(Name alias, Table<Record> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
@@ -212,6 +229,13 @@ public class Attendance extends TableImpl<Record> {
             _workModes = new WorkModesPath(this, Keys.ATTENDANCE__FK_ATTENDANCE_WORK_MODE_ID, null);
 
         return _workModes;
+    }
+
+    @Override
+    public List<Check<Record>> getChecks() {
+        return Arrays.asList(
+            Internal.createCheck(this, DSL.name("attendance_location_valid"), "((((latitude IS NULL) AND (longitude IS NULL)) OR ((latitude IS NOT NULL) AND (longitude IS NOT NULL) AND ((latitude >= ('-90'::integer)::double precision) AND (latitude <= (90)::double precision)) AND ((longitude >= ('-180'::integer)::double precision) AND (longitude <= (180)::double precision)))))", true)
+        );
     }
 
     @Override

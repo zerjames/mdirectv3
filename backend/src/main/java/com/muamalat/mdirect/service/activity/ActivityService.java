@@ -3,6 +3,7 @@ package com.muamalat.mdirect.service.activity;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.muamalat.mdirect.dto.request.activity.FollowUpRequest;
+import com.muamalat.mdirect.dto.request.activity.BatchActivityRequest;
 import com.muamalat.mdirect.dto.response.activity.*;
 import com.muamalat.mdirect.exception.BusinessException;
 import com.muamalat.mdirect.repository.activity.ActivityRepository;
@@ -37,45 +38,32 @@ public class ActivityService {
 
   public FollowUpResponse submit(
       UUID actor, UUID id, FollowUpRequest request, List<MultipartFile> files) {
-    Double lat = request.visitLat(), lng = request.visitLng();
-    if ((lat != null && !Double.isFinite(lat)) || (lng != null && !Double.isFinite(lng))) {
-      throw BusinessException.badRequest("Koordinat lokasi tidak valid.");
-    }
-    LocalDate today = LocalDate.now(clock);
-    // Preflight validation in PostgreSQL before writing any objects to MinIO
-    activities.validateFollowUpPreflight(
-        actor, id, request.activityType(), request.activityResult(), lat, lng, today);
+    var batch = new BatchActivityRequest(request.activityType(), request.remarks(), request.visitLat(),
+        request.visitLng(), request.visitLocation(), List.of(new BatchActivityRequest.Result(id,
+        request.activityResult(), request.nextActionDate(), request.remarks())));
+    var result = submitBatch(actor,batch,files);
+    return new FollowUpResponse("Follow up berhasil disimpan", new FollowUpResult(
+        UUID.fromString(result.path("activityId").asText()),result.path("results").get(0).path("status").asText(),
+        json.convertValue(result.path("photoKeys"), new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {})));
+  }
 
-    var keys = storage.upload(files, "activities", true);
+  public JsonNode submitBatch(UUID actor, BatchActivityRequest request, List<MultipartFile> files) {
+    Double lat=request.latitude(), lng=request.longitude();
+    if ((lat!=null && !Double.isFinite(lat)) || (lng!=null && !Double.isFinite(lng)))
+      throw BusinessException.badRequest("Koordinat lokasi tidak valid.");
+    String results=encode(request.results());
+    LocalDate today=LocalDate.now(clock);
+    activities.batch(actor,request.activityTypeId(),request.description(),results,"[]",request.locationName(),lat,lng,today,clock.instant(),true);
+    var keys=storage.upload(files,"activities",true);
     try {
-      return transaction.execute(
-          tx -> {
-            String raw =
-                activities.submitFollowUpJson(
-                    actor,
-                    id,
-                    request.activityType(),
-                    request.activityResult(),
-                    request.nextActionDate(),
-                    request.remarks(),
-                    keys,
-                    request.visitLocation(),
-                    lat,
-                    lng,
-                    today,
-                    clock.instant());
-            JsonNode res = parseJson(raw);
-            return new FollowUpResponse(
-                "Follow up berhasil disimpan",
-                new FollowUpResult(
-                    UUID.fromString(res.path("activityId").asText()),
-                    res.path("statusAfter").asText("Open"),
-                    keys));
-          });
-    } catch (RuntimeException e) {
-      storage.cleanup(keys);
-      throw e;
-    }
+      return transaction.execute(tx -> parseJson(activities.batch(actor,request.activityTypeId(),request.description(),
+          results,encode(keys),request.locationName(),lat,lng,today,clock.instant(),false)));
+    } catch(RuntimeException e) { storage.cleanup(keys); throw e; }
+  }
+
+  private String encode(Object value) {
+    try { return json.writeValueAsString(value); }
+    catch(Exception e) { throw new IllegalStateException("Gagal memproses aktivitas.",e); }
   }
 
   private JsonNode parseJson(String raw) {

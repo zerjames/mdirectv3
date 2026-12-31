@@ -33,6 +33,9 @@ import {
   reportApiError,
   User,
 } from '../api';
+import { CustomerLeadCard, groupCustomerLeads } from '../components/CustomerLeadCard';
+import { BatchActivityModal } from '../components/BatchActivityModal';
+import { FollowUpProgress } from '../components/FollowUpProgress';
 import { BulkReassignModal } from '../components/BulkReassignModal';
 import {
   getDateKeyInTimeZone,
@@ -43,7 +46,7 @@ import {
 
 type StageKey = 'Open' | 'Pending' | 'Closed';
 type ColumnOrderMode = 'open-first' | 'pending-first';
-type GroupByKey = 'none' | 'leadsType' | 'segment' | 'product';
+type GroupByKey = 'none' | 'leadsType' | 'segment' | 'product' | 'channel' | 'source';
 type DateFilterPreset = 'all' | 'today' | '7d' | '30d' | 'mtd' | 'custom';
 type LeadSortBy = 'priority' | 'date-desc' | 'date-asc' | 'due-asc';
 
@@ -55,6 +58,7 @@ interface MyLeadsPageProps {
   onQuickFilterChange?: (qf: MyLeadsQuickFilter) => void;
   onSummaryChange?: (total: number, totalAmount: number) => void;
   onNewLead: () => void;
+  followUpSignal?: number;
   onOpenLead: (leadId: string) => void;
   onBackToTeam?: () => void;
   onStaffLoaded?: (staff: User) => void;
@@ -155,10 +159,16 @@ export function MyLeadsPage({
   onQuickFilterChange,
   onSummaryChange,
   onNewLead,
+  followUpSignal,
   onOpenLead,
   onBackToTeam: _onBackToTeam,
   onStaffLoaded,
 }: MyLeadsPageProps) {
+  const [activityOpen,setActivityOpen]=useState(false);
+  const [activityCustomerId,setActivityCustomerId]=useState<string>();
+  const [selectedLeadIds,setSelectedLeadIds]=useState<string[]>([]);
+  const [channelFilter,setChannelFilter]=useState('ALL');
+  const followUpSignalSeen = useRef(followUpSignal || 0);
   const [board, setBoard] = useState<LeadBoardResponse>(EMPTY_BOARD);
   const [rmOptions, setRmOptions] = useState<AssignableRm[]>([]);
   const [loadingRms, setLoadingRms] = useState(false);
@@ -186,6 +196,9 @@ export function MyLeadsPage({
   const [mobileStage, setMobileStage] = useState<StageKey>('Open');
   const [loading, setLoading] = useState<boolean>(true);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
+
+  useEffect(()=>{setSelectedLeadIds([]);},[mode,downlineNik,statusFilter,sourceFilter,channelFilter,quickFilter,datePreset,startDate,endDate,debouncedSearch]);
+  useEffect(()=>{if(followUpSignal !== undefined && followUpSignal !== followUpSignalSeen.current){followUpSignalSeen.current=followUpSignal;setActivityCustomerId(undefined);setActivityOpen(true);}},[followUpSignal]);
 
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
   const onStaffLoadedRef = useRef(onStaffLoaded);
@@ -224,7 +237,7 @@ export function MyLeadsPage({
 
   useEffect(() => {
     setStatusFilter('ALL');
-    setSourceFilter('ALL');
+    setSourceFilter('ALL'); setChannelFilter('ALL');
     setDatePreset('all');
     setStartDate('');
     setEndDate('');
@@ -251,7 +264,7 @@ export function MyLeadsPage({
           memberId: mode === 'downline' ? downlineNik : undefined,
           quickFilter,
           status: statusFilter,
-          source: sourceFilter,
+          source: sourceFilter, channel: channelFilter,
           search: debouncedSearch || undefined,
           datePreset,
           startDate: datePreset === 'custom' && startDate ? startDate : undefined,
@@ -295,7 +308,7 @@ export function MyLeadsPage({
     downlineNik,
     quickFilter,
     statusFilter,
-    sourceFilter,
+    sourceFilter, channelFilter,
     debouncedSearch,
     datePreset,
     startDate,
@@ -489,10 +502,11 @@ export function MyLeadsPage({
     if (sortBy !== 'priority') n += 1;
     if (statusFilter !== 'ALL') n += 1;
     if (sourceFilter !== 'ALL') n += 1;
+    if (channelFilter !== 'ALL') n += 1;
     if (groupBy !== 'none') n += 1;
     if (columnOrder !== 'open-first') n += 1;
     return n;
-  }, [sortBy, statusFilter, sourceFilter, groupBy, columnOrder]);
+  }, [sortBy, statusFilter, sourceFilter, channelFilter, groupBy, columnOrder]);
 
   const hasActiveFilters =
     quickFilter !== 'all' ||
@@ -521,7 +535,7 @@ export function MyLeadsPage({
     setQuickFilter('all');
     onQuickFilterChange?.('all');
     setStatusFilter('ALL');
-    setSourceFilter('ALL');
+    setSourceFilter('ALL'); setChannelFilter('ALL');
     setGroupBy('none');
     setCollapsedGroups({});
     setColumnOrder('open-first');
@@ -534,184 +548,12 @@ export function MyLeadsPage({
     setFilterPanelOpen(false);
   }
 
-  function renderLeadCard(lead: Lead, stage: StageKey) {
-    const isClosed = stage === 'Closed';
-    const isSystemClosed = Boolean(lead.isClosedBySystem);
-    const isOverdue = Boolean(lead.isOverdue);
-    const isPriority = Boolean(lead.isPriorityCustomer);
-    const overdueDays = Number(lead.overdueDays ?? 0);
-    const cleanLocation = lead.lastVisitLocation || null;
-    const photoCount = Number(lead.photoCount ?? 0);
-    const commentCount = Number(lead.commentCount ?? 0);
-    const outcomeType = (lead.outcomeType || 'neutral').toLowerCase();
-    const outcomeLabel = lead.outcomeLabel || 'Tidak Lanjut';
-    const displayDate = isClosed
-      ? lead.closedAt || lead.dueDate || lead.createdAt
-      : lead.dueDate || lead.createdAt;
-
-    let statusBadgeEl: React.ReactNode;
-    if (isSystemClosed) {
-      statusBadgeEl = (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-[10.5px] font-semibold text-[#DC2626] shrink-0 whitespace-nowrap">
-          <AlertCircle className="w-3 h-3 shrink-0" />
-          <span>Closed By System</span>
-        </span>
-      );
-    } else if (isOverdue) {
-      statusBadgeEl = (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-[10.5px] font-semibold text-[#DC2626] shrink-0 whitespace-nowrap tabular-nums">
-          <span>{overdueDays > 0 ? `Overdue ${overdueDays} hr` : 'Overdue'}</span>
-        </span>
-      );
-    } else if (isClosed) {
-      if (outcomeType === 'won' || lead.isClosedWon) {
-        statusBadgeEl = (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[10.5px] font-semibold text-[#047857] shrink-0 whitespace-nowrap">
-            <CheckCircle2 className="w-3 h-3 shrink-0" />
-            <span>{outcomeLabel}</span>
-          </span>
-        );
-      } else if (outcomeType === 'lost') {
-        statusBadgeEl = (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-[10.5px] font-semibold text-[#B91C1C] shrink-0 whitespace-nowrap">
-            <XCircle className="w-3 h-3 shrink-0" />
-            <span>{outcomeLabel}</span>
-          </span>
-        );
-      } else {
-        statusBadgeEl = (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F3F4F6] border border-[#E5E7EB] text-[10.5px] font-semibold text-[#4B5563] shrink-0 whitespace-nowrap">
-            <Ban className="w-3 h-3 shrink-0" />
-            <span>{outcomeLabel}</span>
-          </span>
-        );
-      }
-    } else if (lead.actionedToday) {
-      statusBadgeEl = (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[10.5px] font-semibold text-[#047857] shrink-0 whitespace-nowrap">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-          <span>Actioned</span>
-        </span>
-      );
-    } else {
-      statusBadgeEl = (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FDF9F0] border border-[#EAD7A7] text-[10.5px] font-semibold text-[#9A6B1E] shrink-0 whitespace-nowrap">
-          <span>Belum Action</span>
-        </span>
-      );
-    }
-
-    return (
-      <div
-        key={lead.leadId}
-        className={`group w-full text-left bg-white border rounded-[10px] p-3.5 transition-all shadow-[0_1px_2px_rgba(17,24,39,0.03)] ${
-          isOverdue || isSystemClosed
-            ? 'border-[#FECACA] border-l-[3px] border-l-[#DC2626] hover:border-[#DC2626]/70'
-            : `${STAGE_META[stage].cardClass} hover:shadow-[0_2px_6px_rgba(17,24,39,0.06)]`
-        }`}
-      >
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => onOpenLead(lead.leadId)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onOpenLead(lead.leadId);
-            }
-          }}
-          className="cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5B2C91]/25 rounded-md"
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="text-[13.5px] font-semibold text-[#111827] group-hover:text-[#5B2C91] transition-colors leading-snug break-words">
-                {lead.clientName}
-              </div>
-              {isPriority && (
-                <div className="mt-1">
-                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#FEF9EC] border border-[#E5C97B] text-[10px] font-semibold text-[#8A5A12]">
-                    <Crown className="w-2.5 h-2.5 text-[#C59B48] shrink-0" />
-                    <span>Muamalat Prioritas</span>
-                  </span>
-                </div>
-              )}
-            </div>
-            {statusBadgeEl}
-          </div>
-
-          <div className="mt-2 space-y-1.5 min-w-0">
-            <div className="text-[12px] text-[#4B5563] truncate">
-              {lead.segment ? (
-                <>
-                  <span className="text-[#6B7280]">{lead.segment}</span>
-                  <span className="mx-1.5 text-[#D1D5DB]">·</span>
-                </>
-              ) : null}
-              <span className="font-medium text-[#5B2C91]">{lead.product}</span>
-            </div>
-
-            {cleanLocation && (
-              <div
-                title={cleanLocation}
-                className="flex items-start gap-1.5 text-[11.5px] leading-snug text-[#4B5563] min-w-0"
-              >
-                <MapPin className="w-3.5 h-3.5 text-[#5B2C91] shrink-0 mt-0.5" />
-                <span className="line-clamp-2 break-words">{cleanLocation}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="mt-3 pt-2.5 border-t border-[#F3F4F6] flex items-center justify-between gap-2 text-[11.5px] tabular-nums">
-            <div className="flex items-center gap-2 text-[#6B7280] min-w-0 truncate">
-              {displayDate && (
-                <span
-                  className={`inline-flex items-center gap-1 shrink-0 ${
-                    isOverdue ? 'text-[#DC2626] font-semibold' : ''
-                  }`}
-                >
-                  <Calendar className="w-3 h-3 shrink-0" />
-                  <span>{formatDateID(displayDate)}</span>
-                </span>
-              )}
-              <span className="text-[#D1D5DB]">·</span>
-              <span className="truncate">{lead.referenceNo}</span>
-              {photoCount > 0 && (
-                <span title={`${photoCount} foto`} className="inline-flex items-center gap-0.5 text-[#5B2C91] shrink-0">
-                  <ImageIcon className="w-3 h-3" />
-                  <span>{photoCount}</span>
-                </span>
-              )}
-              {commentCount > 0 && (
-                <span title={`${commentCount} komentar`} className="inline-flex items-center gap-0.5 text-[#9A6B1E] shrink-0">
-                  <MessageSquare className="w-3 h-3" />
-                  <span>{commentCount}</span>
-                </span>
-              )}
-            </div>
-
-            <span className="text-[13px] font-bold text-[#111827] whitespace-nowrap shrink-0">
-              {formatIDR(lead.amount)}
-            </span>
-          </div>
-        </div>
-
-        {canQuickReassign && (
-          <div className="mt-2.5 pt-2.5 border-t border-[#F3F4F6] flex justify-end">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                openReassignModal(lead);
-              }}
-              className="w-full sm:w-auto min-h-[44px] lg:min-h-0 lg:h-[32px] px-3 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[12.5px] lg:text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-            >
-              <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
-              <span>Pindahkan Lead</span>
-            </button>
-          </div>
-        )}
-      </div>
-    );
+  function renderCustomerCards(items: Lead[], stage: StageKey) {
+    return groupCustomerLeads(items).map(group => <CustomerLeadCard key={group.customerId} group={group}
+      today={todayKey} date={board.asOfDate} showProgress selectedIds={selectedLeadIds}
+      onToggle={mode==='my' ? lead => setSelectedLeadIds(ids => ids.includes(lead.leadId) ? ids.filter(id=>id!==lead.leadId) : [...ids,lead.leadId]) : undefined}
+      onFollowCustomer={mode==='my' ? customerId => {setActivityCustomerId(customerId);setActivityOpen(true);} : undefined}
+      onOpenLead={onOpenLead} onReassign={canQuickReassign ? openReassignModal : undefined} />);
   }
 
   function renderColumnBody(stage: StageKey, isMobileView = false) {
@@ -779,12 +621,12 @@ export function MyLeadsPage({
                   <span
                     className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums shrink-0 ${meta.groupBadgeClass}`}
                   >
-                    {grp.count} {grp.count === 1 ? 'lead' : 'leads'}
+                    <FollowUpProgress done={grp.followedUpCount} total={grp.count} date={board.asOfDate} />
                   </span>
                 </button>
                 {isExpanded && (
                   <div className="mt-2.5 space-y-2.5">
-                    {grp.items.map((lead) => renderLeadCard(lead, stage))}
+                    {renderCustomerCards(grp.items, stage)}
                   </div>
                 )}
               </div>
@@ -804,16 +646,16 @@ export function MyLeadsPage({
                   <Calendar className="w-3 h-3 text-[#059669]" />
                   <span>{group.label}</span>
                 </span>
-                <span className="text-[11px] font-semibold text-[#065F46]/80 tabular-nums">{group.count}</span>
+                <span className="text-[11px] font-semibold text-[#065F46]/80 tabular-nums"><FollowUpProgress done={group.followedUpCount} total={group.count} date={board.asOfDate} /></span>
               </div>
-              <div className="space-y-2.5">{group.items.map((lead) => renderLeadCard(lead, 'Closed'))}</div>
+              <div className="space-y-2.5">{renderCustomerCards(group.items, 'Closed')}</div>
             </div>
           ))}
         </div>
       );
     }
 
-    return <div className="space-y-2.5">{items.map((lead) => renderLeadCard(lead, stage))}</div>;
+    return <div className="space-y-2.5">{renderCustomerCards(items, stage)}</div>;
   }
 
   function renderColumnHeader(stage: StageKey, compact?: boolean) {
@@ -831,7 +673,7 @@ export function MyLeadsPage({
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums shrink-0 ${meta.counterClass}`}
             >
-              {col.count}
+              <FollowUpProgress done={col.followedUpCount} total={col.count} date={board.asOfDate} />
             </span>
           </div>
 
@@ -852,6 +694,9 @@ export function MyLeadsPage({
 
   return (
     <div className="space-y-3.5 lg:space-y-4 min-w-0">
+      {activityOpen && <BatchActivityModal initialIds={selectedLeadIds} initialCustomerId={activityCustomerId} onClose={()=>{setActivityOpen(false);setActivityCustomerId(undefined);}} onSaved={()=>{setActivityOpen(false);setActivityCustomerId(undefined);setSelectedLeadIds([]);setReloadNonce(n=>n+1);}} />}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+      </div>
       {mode === 'downline' && (
         <div className="hidden lg:flex lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 min-w-0 text-[13px] text-[#6B7280] tabular-nums">
@@ -984,6 +829,8 @@ export function MyLeadsPage({
               <span>
                 {groupBy === 'none'
                   ? 'Tahap Kanban'
+                  : groupBy === 'channel' ? 'Group: Channel'
+                  : groupBy === 'source' ? 'Group: Source Lead'
                   : groupBy === 'leadsType'
                   ? 'Jenis Leads'
                   : groupBy === 'segment'
@@ -998,7 +845,7 @@ export function MyLeadsPage({
                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
               >
                 <option value="none">Group: Tahap Kanban</option>
-                <option value="leadsType">Group: Jenis Leads</option>
+                <option value="channel">Channel</option><option value="source">Source Lead</option><option value="leadsType">Group: Jenis Leads</option>
                 <option value="segment">Group: Segment</option>
                 <option value="product">Group: Produk</option>
               </select>
@@ -1080,7 +927,7 @@ export function MyLeadsPage({
                 }`}
               >
                 <option value="none">Group: Tahap Kanban</option>
-                <option value="leadsType">Group: Jenis Leads</option>
+                <option value="channel">Channel</option><option value="source">Source Lead</option><option value="leadsType">Group: Jenis Leads</option>
                 <option value="segment">Group: Segment</option>
                 <option value="product">Group: Produk</option>
               </select>
@@ -1207,6 +1054,10 @@ export function MyLeadsPage({
                         ))}
                       </select>
                     </div>
+                    <div>
+                      <label htmlFor="myleads-channel-filter" className="block text-[11.5px] font-semibold text-[#4B5563] mb-1">Channel</label>
+                      <select id="myleads-channel-filter" value={channelFilter} onChange={e=>setChannelFilter(e.target.value)} className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"><option value="ALL">Semua Channel</option><option value="KEBUN">Kebun</option><option value="NON_KEBUN">Non Kebun</option></select>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5">
@@ -1221,7 +1072,7 @@ export function MyLeadsPage({
                         className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
                       >
                         <option value="none">Tahap Kanban</option>
-                        <option value="leadsType">Jenis Leads (Leads Type)</option>
+                        <option value="channel">Channel</option><option value="source">Source Lead</option><option value="leadsType">Jenis Leads (Leads Type)</option>
                         <option value="segment">Segment</option>
                         <option value="product">Produk</option>
                       </select>
@@ -1413,7 +1264,7 @@ export function MyLeadsPage({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => setMobileStage(stage)}
-                    className={`min-h-[40px] px-1.5 rounded-lg flex items-center justify-center gap-1 text-[12.5px] transition-all ${
+                    className={`min-h-[40px] px-1 rounded-lg flex items-center justify-center gap-0.5 text-[11px] transition-all ${
                       isActive
                         ? 'bg-white text-[#111827] font-bold shadow-sm'
                         : 'text-[#6B7280] font-medium hover:text-[#111827]'
@@ -1426,7 +1277,7 @@ export function MyLeadsPage({
                         isActive ? meta.counterClass : 'bg-black/[0.06] text-[#4B5563]'
                       }`}
                     >
-                      {count}
+                      <FollowUpProgress done={columns[stage]?.followedUpCount} total={count} date={board.asOfDate} />
                     </span>
                   </button>
                 );
@@ -1540,6 +1391,10 @@ export function MyLeadsPage({
                     ))}
                   </select>
                 </div>
+                <div>
+                  <label htmlFor="myleads-channel-filter-mobile" className="block text-[12px] font-semibold text-[#4B5563] mb-1.5">Channel</label>
+                  <select id="myleads-channel-filter-mobile" value={channelFilter} onChange={e=>setChannelFilter(e.target.value)} className="w-full h-[42px] px-2.5 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827]"><option value="ALL">Semua Channel</option><option value="KEBUN">Kebun</option><option value="NON_KEBUN">Non Kebun</option></select>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5">
@@ -1554,7 +1409,7 @@ export function MyLeadsPage({
                     className="w-full h-[42px] px-2.5 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
                   >
                     <option value="none">Tahap Kanban</option>
-                    <option value="leadsType">Jenis Leads (Leads Type)</option>
+                    <option value="channel">Channel</option><option value="source">Source Lead</option><option value="leadsType">Jenis Leads (Leads Type)</option>
                     <option value="segment">Segment</option>
                     <option value="product">Produk</option>
                   </select>

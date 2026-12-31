@@ -1,3 +1,4 @@
+import { BatchActivityModal } from '../components/BatchActivityModal';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -57,6 +58,7 @@ interface LeadDetailPageProps {
 }
 
 export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }: LeadDetailPageProps) {
+  const [activityOpen,setActivityOpen]=useState(false);
   const [lead, setLead] = useState<Lead | null>(null);
   const mediaRefresh = useRef(new Map<string, number>());
   const [canEdit, setCanEdit] = useState(false);
@@ -80,96 +82,12 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
     settings: {},
   });
 
-  // Follow Up Form
-  const [activityType, setActivityType] = useState('');
-  const [activityResult, setActivityResult] = useState('');
-  const [statusAfter, setStatusAfter] = useState<'Open' | 'Pending' | 'Closed'>('Pending');
-  const [nextActionDate, setNextActionDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 3);
-    return d.toISOString().slice(0, 10);
-  });
-  const [visitLocation, setVisitLocation] = useState('');
-  const [visitLat, setVisitLat] = useState<number | null>(null);
-  const [visitLng, setVisitLng] = useState<number | null>(null);
-  const [gpsStatus, setGpsStatus] = useState<'idle' | 'loading' | 'locked' | 'error'>('idle');
-  const [gpsError, setGpsError] = useState('');
-  const [photo, setPhoto] = useState<File | null>(null);
-  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
-  const [remarks, setRemarks] = useState('');
-  const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editBusy, setEditBusy] = useState(false);
+  const [editForm, setEditForm] = useState({ referenceNo: '', clientName: '', customerCategoryId: '', segmentId: '', productId: '', channelId: '', amount: '', currencyCode: 'IDR', remarks: '' });
   const [commentText, setCommentText] = useState('');
   const [sendingComment, setSendingComment] = useState(false);
-
-  useEffect(() => {
-    return () => {
-      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
-    };
-  }, [photoPreviewUrl]);
-
-  async function detectGps() {
-    if (!navigator.geolocation) {
-      setGpsStatus('error');
-      setGpsError('Browser tidak mendukung GPS. Isi alamat lokasi secara manual.');
-      return;
-    }
-    setGpsStatus('loading');
-    setGpsError('');
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        setVisitLat(lat);
-        setVisitLng(lng);
-        try {
-          const resp = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&namedetails=1`,
-            { headers: { 'Accept-Language': 'id' } }
-          );
-          if (resp.ok) {
-            const data = await resp.json();
-            const addr = data.address || {};
-            const poiName =
-              data.name ||
-              addr.building ||
-              addr.office ||
-              addr.amenity ||
-              addr.commercial ||
-              addr.shop ||
-              addr.tourism ||
-              addr.leisure ||
-              '';
-            const road = addr.road || addr.pedestrian || '';
-            const area = addr.suburb || addr.village || addr.neighbourhood || '';
-            const district = addr.city_district || '';
-            const city = addr.city || addr.town || addr.county || '';
-            const rawParts = [poiName, road, area, district, city].filter(Boolean);
-            const uniqueParts = rawParts.filter(
-              (v, i, arr) => arr.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === i
-            );
-            setVisitLocation(
-              uniqueParts.length > 0 ? uniqueParts.join(', ') : data.display_name || 'Lokasi Visit Terverifikasi'
-            );
-          } else {
-            setVisitLocation('Lokasi Visit Terverifikasi');
-          }
-        } catch {
-          setVisitLocation('Lokasi Visit Terverifikasi');
-        }
-        setGpsStatus('locked');
-      },
-      (err) => {
-        setGpsStatus('error');
-        setGpsError(
-          err.code === 1
-            ? 'Izin lokasi ditolak browser. Aktifkan izin lokasi di browser lalu klik Refresh GPS.'
-            : 'Gagal mendeteksi GPS otomatis. Pastikan GPS aktif atau isi lokasi manual.'
-        );
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-    );
-  }
 
   async function load() {
     const res = await api.leadDetail(leadId);
@@ -236,25 +154,20 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
   const isLockedFollowUp = isClosed || isOverdueOrSystemClosed;
   const effectiveCanEdit = canEdit && !isLockedFollowUp;
 
-  const selectedActivity = master.activities.find((a) => a.activityId === activityType);
-  const selectedCategory =
-    selectedActivity?.category || (selectedActivity?.requiresGeotag ? 'VISIT' : 'CALL');
-  const isFaceToFace = selectedCategory === 'VISIT' || Boolean(selectedActivity?.requiresGeotag);
-
-  useEffect(() => {
-    if (effectiveCanEdit && isFaceToFace && gpsStatus === 'idle') {
-      detectGps();
-    }
-  }, [effectiveCanEdit, isFaceToFace, gpsStatus]);
-
-  function handleSelectPhoto(file: File | null) {
-    if (file && (!file.size || file.size > 6 * 1024 * 1024 || !file.type.startsWith('image/') || file.type === 'image/svg+xml')) {
-      setFeedback({ type: 'error', text: 'Pilih foto gambar yang didukung, maksimal 6 MB; SVG tidak didukung.' });
-      return;
-    }
-    if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
-    setPhoto(file);
-    setPhotoPreviewUrl(file ? URL.createObjectURL(file) : null);
+  function openEdit() {
+    if (!lead) return;
+    setEditForm({ referenceNo: lead.referenceNo, clientName: lead.clientName, customerCategoryId: lead.customerCategoryId || master.customerCategories?.find(x => x.name === lead.customerCategory)?.id || '', segmentId: lead.segmentId || master.segmentItems?.find(x => x.name === lead.segment)?.id || '', productId: lead.productId || master.productItems?.find(x => x.name === lead.product)?.id || '', channelId: lead.channelId || '', amount: String(lead.amount ?? 0), currencyCode: lead.currencyCode || 'IDR', remarks: lead.remarks || '' });
+    setFeedback(null); setEditOpen(true);
+  }
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault(); if (!lead || editBusy) return;
+    setEditBusy(true); setFeedback(null);
+    try {
+      await api.updateLead(leadId, { ...editForm, amount: Number(editForm.amount), leadTypeId: lead.leadTypeCode || 'OWN_LEAD' });
+      setEditOpen(false); await load(); onUpdated?.();
+      setFeedback({ type: 'success', text: 'Detail lead berhasil diperbarui.' });
+    } catch (err) { setFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Gagal menyimpan perubahan.' }); }
+    finally { setEditBusy(false); }
   }
 
   function refreshExpiredPhoto(url: string) {
@@ -263,52 +176,6 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
     if (previous !== undefined && Date.now() - previous < 60_000) return;
     mediaRefresh.current.set(key, Date.now());
     load().catch(reportApiError);
-  }
-
-  async function handleFollowUp(e: React.FormEvent) {
-    e.preventDefault();
-    setFeedback(null);
-    if (!effectiveCanEdit) {
-      setFeedback({
-        type: 'error',
-        text: isOverdueOrSystemClosed
-          ? 'Lead sudah melewati tenggat (Overdue / Closed By System) sehingga tidak dapat di-follow up lagi.'
-          : 'Lead sudah selesai atau bersifat read-only sehingga tidak dapat di-follow up.',
-      });
-      return;
-    }
-    if (!activityType || !activityResult) {
-      setFeedback({ type: 'error', text: 'Silakan pilih Activity dan Activity Result terlebih dahulu.' });
-      return;
-    }
-    if (isFaceToFace && (!visitLocation.trim() || visitLat === null || visitLng === null)) {
-      setFeedback({ type: 'error', text: 'Aktivitas tatap muka memerlukan koordinat GPS. Aktifkan lokasi lalu klik Refresh GPS.' });
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const fd = new FormData();
-      fd.append('activityType', activityType);
-      fd.append('activityResult', activityResult);
-      if (statusAfter === 'Pending' && nextActionDate) fd.append('nextActionDate', nextActionDate);
-      fd.append('remarks', remarks);
-      if (isFaceToFace && visitLocation) fd.append('visitLocation', visitLocation);
-      if (isFaceToFace && visitLat !== null && visitLng !== null) {
-        fd.append('visitLat', String(visitLat));
-        fd.append('visitLng', String(visitLng));
-      }
-      if (isFaceToFace && photo) fd.append('photo', photo);
-      await api.submitFollowUp(leadId, fd);
-      setRemarks('');
-      handleSelectPhoto(null);
-      await load().catch(reportApiError);
-      onUpdated?.();
-      setFeedback({ type: 'success', text: 'Follow up berhasil disimpan dan tercatat pada Pipeline History.' });
-    } catch (err: any) {
-      setFeedback({ type: 'error', text: err.message || 'Gagal menyimpan follow up.' });
-    } finally {
-      setSubmitting(false);
-    }
   }
 
   async function handleComment(e: React.FormEvent) {
@@ -380,6 +247,9 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
 
   return (
     <div className="space-y-4">
+      {activityOpen && <BatchActivityModal initialIds={[leadId]} onClose={()=>setActivityOpen(false)} onSaved={()=>{setActivityOpen(false);load().catch(reportApiError);onUpdated?.();}} />}
+      {editOpen && <div className="fixed inset-0 z-[110] flex items-center justify-center bg-[#111827]/45 p-3 sm:p-5" role="dialog" aria-modal="true" aria-labelledby="edit-lead-title"><form onSubmit={saveEdit} className="max-h-[94dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-xl"><header className="sticky top-0 flex items-center justify-between border-b border-[#E5E7EB] bg-white px-5 py-4"><div><h2 id="edit-lead-title" className="text-[15px] font-semibold text-[#111827]">Edit detail lead</h2><p className="mt-1 text-[11px] text-[#6B7280]">Data nasabah yang diubah berlaku untuk semua lead nasabah ini.</p></div><button type="button" onClick={() => setEditOpen(false)} className="rounded-lg p-2 text-[#6B7280] hover:bg-[#F3F4F6]" aria-label="Tutup">×</button></header><div className="grid gap-4 p-5 sm:grid-cols-2">{([['Nomor referensi','referenceNo'],['Nama nasabah','clientName']] as const).map(([label,key]) => <label key={key} className="text-[11.5px] font-semibold text-[#374151]">{label}<input required value={editForm[key]} onChange={e => setEditForm(s => ({...s,[key]:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label>)}<label className="text-[11.5px] font-semibold text-[#374151]">Kategori nasabah<select required value={editForm.customerCategoryId} onChange={e => setEditForm(s => ({...s,customerCategoryId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.customerCategories?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Channel<select required value={editForm.channelId} onChange={e => setEditForm(s => ({...s,channelId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.leadChannels?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Segmen<select required value={editForm.segmentId} onChange={e => setEditForm(s => ({...s,segmentId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.segmentItems?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Produk<select required value={editForm.productId} onChange={e => setEditForm(s => ({...s,productId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.productItems?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Estimasi nominal<input type="number" min="0" required value={editForm.amount} onChange={e => setEditForm(s => ({...s,amount:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label><label className="text-[11.5px] font-semibold text-[#374151]">Mata uang<input maxLength={3} required value={editForm.currencyCode} onChange={e => setEditForm(s => ({...s,currencyCode:e.target.value.toUpperCase()}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label><label className="text-[11.5px] font-semibold text-[#374151] sm:col-span-2">Catatan<textarea rows={3} value={editForm.remarks} onChange={e => setEditForm(s => ({...s,remarks:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label></div><footer className="sticky bottom-0 flex justify-end gap-2 border-t border-[#E5E7EB] bg-white px-5 py-3"><button type="button" onClick={()=>setEditOpen(false)} className="rounded-lg border border-[#D1D5DB] px-4 py-2 text-[12px] font-semibold text-[#374151]">Batal</button><button disabled={editBusy} className="rounded-lg bg-[#5B2C91] px-4 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{editBusy?'Menyimpan…':'Simpan perubahan'}</button></footer></form></div>}
+      <div className="text-sm text-gray-600">Channel: {lead.channel || 'Non Kebun'} · Source Lead: {lead.source || 'Belum ditentukan'}</div>
       {/* Top Action Row */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -467,22 +337,14 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_374px] gap-5 items-start">
         {/* Left Column */}
         <div className="space-y-5 min-w-0">
-          {/* 1. Leads Data */}
+          {/* Customer and lead product cards */}
           <div className="bg-white border border-[#E5E7EB] rounded-xl overflow-hidden">
             <div className="h-[48px] px-4 lg:px-5 border-b border-[#F3F4F6] flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold tracking-wide text-[#111827]">1. LEADS DATA</span>
-              <span className="text-[11px] text-[#6B7280] flex items-center gap-1 shrink-0">
-                <Lock className="w-3 h-3" /> Identitas Terkunci
-              </span>
+              <span className="text-[11px] font-bold tracking-wide text-[#111827]">1. DATA NASABAH</span>
+              {effectiveCanEdit && <button type="button" onClick={openEdit} className="rounded-lg border border-[#DDD6FE] px-3 py-1.5 text-[11px] font-semibold text-[#5B2C91] hover:bg-[#FAF8FD]">Edit detail</button>}
             </div>
             <div className="p-4 lg:p-5 space-y-3.5 text-[13px]">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <div className="text-[11px] text-[#6B7280] mb-1">Expired Date (Due Date)</div>
-                  <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">
-                    {formatDateID(lead.dueDate)}
-                  </div>
-                </div>
                 <div>
                   <div className="text-[11px] text-[#6B7280] mb-1">Reference No</div>
                   <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">
@@ -495,70 +357,19 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
                     {lead.clientName}
                   </div>
                 </div>
-                <div>
-                  <div className="text-[11px] text-[#6B7280] mb-1">Leads Type</div>
-                  <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">
-                    {lead.leadsType}
-                  </div>
-                </div>
+                <div><div className="text-[11px] text-[#6B7280] mb-1">Kategori Nasabah</div><div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">{lead.customerCategory}</div></div>
               </div>
 
-              <div>
-                <div className="text-[11px] text-[#6B7280] mb-1.5">Customer Category</div>
-                <div className="flex flex-wrap gap-2">
-                  {(master.customerCategories && master.customerCategories.length > 0
-                    ? master.customerCategories.map((c) => c.name)
-                    : ['Individu', 'Non Individu', 'Muamalat Prioritas']
-                  ).map((cat) => {
-                    const selected = lead.customerCategory.toLowerCase() === cat.toLowerCase();
-                    return (
-                      <div
-                        key={cat}
-                        className={`inline-flex items-center gap-2 h-[36px] px-3 rounded-lg border text-[12px] ${
-                          selected
-                            ? effectiveCanEdit
-                              ? 'bg-[#FAF8FD] border-[#5B2C91] font-semibold text-[#111827]'
-                              : 'bg-[#F9FAFB] border-[#D1D5DB] font-semibold text-[#374151]'
-                            : 'bg-white border-[#E5E7EB] text-[#6B7280]'
-                        }`}
-                      >
-                        <span
-                          className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${
-                            selected
-                              ? effectiveCanEdit
-                                ? 'border-[#5B2C91]'
-                                : 'border-[#6B7280]'
-                              : 'border-[#D1D5DB]'
-                          }`}
-                        >
-                          {selected && (
-                            <span
-                              className={`w-2 h-2 rounded-full ${effectiveCanEdit ? 'bg-[#5B2C91]' : 'bg-[#6B7280]'}`}
-                            />
-                          )}
-                        </span>
-                        <span>{cat}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
+            </div>
+          </div>
+          <div className="bg-white border border-[#E5E7EB] rounded-xl overflow-hidden">
+            <div className="h-[48px] px-4 lg:px-5 border-b border-[#F3F4F6] flex items-center justify-between"><span className="text-[11px] font-bold tracking-wide text-[#111827]">2. PRODUK LEAD</span><span className="text-[11px] text-[#6B7280]">{lead.leadsType}</span></div>
+            <div className="p-4 lg:p-5 space-y-3.5 text-[13px]">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <div className="text-[11px] text-[#6B7280] mb-1">Segment</div>
-                  <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">
-                    {lead.segment}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[#6B7280] mb-1">Product</div>
-                  <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">
-                    {lead.product}
-                  </div>
-                </div>
+                <div><div className="text-[11px] text-[#6B7280] mb-1">Tenggat</div><div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">{formatDateID(lead.dueDate)}</div></div>
+                <div><div className="text-[11px] text-[#6B7280] mb-1">Segment</div><div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">{lead.segment}</div></div>
+                <div><div className="text-[11px] text-[#6B7280] mb-1">Product</div><div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">{lead.product}</div></div>
               </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <div className="text-[11px] text-[#6B7280] mb-1">Amount ({lead.currencyCode || 'IDR'})</div>
@@ -621,262 +432,12 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
               </div>
             </div>
           ) : (
-          <form onSubmit={handleFollowUp} className="bg-white border border-[#E5E7EB] rounded-xl overflow-hidden">
-            <div className="px-4 lg:px-5 py-3 border-b border-[#F3F4F6] flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-              <span className="text-[11px] font-bold tracking-wide text-[#111827]">2. LATEST FOLLOW UP DATA</span>
-              <span className="text-[11px] text-[#6B7280]">Tatap muka wajib Upload Foto &amp; Geotag</span>
-            </div>
-
-            <div className="p-4 lg:p-5 space-y-4">
-              {feedback && (
-                <div
-                  className={`p-3 rounded-lg border text-[12px] font-medium ${
-                    feedback.type === 'success'
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                      : 'bg-red-50 border-red-200 text-red-700'
-                  }`}
-                >
-                  {feedback.text}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[12px] font-medium text-[#374151] mb-1">Activity *</label>
-                  <select
-                    disabled={!effectiveCanEdit}
-                    value={activityType}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setActivityType(nextId);
-                      const nextAct = master.activities.find((a) => a.activityId === nextId);
-                      if (!nextAct?.requiresGeotag) {
-                        setVisitLocation('');
-                        setVisitLat(null);
-                        setVisitLng(null);
-                        setGpsStatus('idle');
-                        setGpsError('');
-                        handleSelectPhoto(null);
-                      }
-                    }}
-                    required
-                    className="w-full h-[40px] px-3 rounded-lg border border-[#D1D5DB] bg-white disabled:bg-[#F9FAFB] disabled:text-[#6B7280] text-[13px] focus:border-[#5B2C91] focus:outline-none"
-                  >
-                    <option value="">-- Please select activity --</option>
-                    {master.activities.map((a) => (
-                      <option key={a.activityId} value={a.activityId}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                  {selectedActivity && (
-                    <div className="mt-1 text-[11px] font-medium text-[#6B7280]">
-                      Kategori:{' '}
-                      <span
-                        className={
-                          selectedCategory === 'VISIT'
-                            ? 'text-[#9A6B1E] font-semibold'
-                            : selectedCategory === 'CALL'
-                            ? 'text-[#5B2C91] font-semibold'
-                            : 'text-[#4B5563] font-semibold'
-                        }
-                      >
-                        {selectedCategory === 'VISIT'
-                          ? 'Visit / Tatap Muka (dihitung sebagai Visit, wajib Geotag)'
-                          : selectedCategory === 'CALL'
-                          ? 'Call (dihitung sebagai Call)'
-                          : 'Aktivitas Lainnya (tidak dihitung Call/Visit)'}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-[12px] font-medium text-[#374151] mb-1">Activity Result *</label>
-                  <select
-                    disabled={!effectiveCanEdit}
-                    value={activityResult}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setActivityResult(val);
-                      const found = master.activityResults.find((r) => r.activityResultId === val);
-                      if (found) setStatusAfter(found.status);
-                    }}
-                    required
-                    className="w-full h-[40px] px-3 rounded-lg border border-[#D1D5DB] bg-white disabled:bg-[#F9FAFB] disabled:text-[#6B7280] text-[13px] focus:border-[#5B2C91] focus:outline-none"
-                  >
-                    <option value="">-- Please select activity result --</option>
-                    {master.activityResults.map((r) => (
-                      <option key={r.activityResultId} value={r.activityResultId}>
-                        {r.name} - [ {r.status.toUpperCase()} ]
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {effectiveCanEdit && isFaceToFace && (
-                <div className="p-3.5 lg:p-4 rounded-[10px] bg-[#FAFAFC] border border-[#E5E7EB] space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-[12px] font-semibold text-[#111827]">
-                      <MapPin className="w-4 h-4 text-[#5B2C91] shrink-0" />
-                      <span>Bukti Visit · Upload Foto &amp; Geotag</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={detectGps}
-                      disabled={gpsStatus === 'loading'}
-                      className="h-[30px] px-3 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-[11px] font-semibold text-white inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60 transition-colors"
-                    >
-                      <RefreshCw className={`w-3 h-3 ${gpsStatus === 'loading' ? 'animate-spin' : ''}`} />
-                      {gpsStatus === 'loading' ? 'Mendeteksi...' : 'Refresh GPS'}
-                    </button>
-                  </div>
-
-                  {/* Geotagging Status Card (clean location name + Google Maps link, ZERO raw coordinates) */}
-                  <div className="p-3 rounded-lg bg-white border border-[#E5E7EB] space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-[12px] font-semibold text-[#111827]">
-                        <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            gpsStatus === 'locked'
-                              ? 'bg-emerald-500'
-                              : gpsStatus === 'loading'
-                              ? 'bg-amber-500 animate-pulse'
-                              : 'bg-gray-400'
-                          }`}
-                        />
-                        <span>
-                          {gpsStatus === 'locked'
-                            ? 'Lokasi Visit Terkunci'
-                            : gpsStatus === 'loading'
-                            ? 'Mendeteksi lokasi GPS Anda...'
-                            : 'Lokasi Belum Terdeteksi Otomatis'}
-                        </span>
-                      </div>
-                      {visitLat !== null && visitLng !== null && (
-                        <a
-                          href={`https://www.google.com/maps?q=${visitLat},${visitLng}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-[11px] font-medium text-[#5B2C91] hover:underline inline-flex items-center gap-1 shrink-0"
-                        >
-                          Google Maps <ExternalLink className="w-3 h-3" />
-                        </a>
-                      )}
-                    </div>
-
-                    {gpsError && <div className="text-[11px] text-amber-700">{gpsError}</div>}
-
-                    <input
-                      value={visitLocation}
-                      onChange={(e) => setVisitLocation(e.target.value)}
-                      placeholder="Nama gedung / jalan otomatis terisi dari GPS (atau ketik manual)..."
-                      className="w-full h-[34px] px-2.5 rounded-md bg-[#F9FAFB] border border-[#E5E7EB] focus:bg-white focus:border-[#5B2C91] focus:outline-none text-[12px] text-[#374151]"
-                    />
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-3">
-                    <label className="h-[38px] px-3.5 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[12px] font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors">
-                      <Upload className="w-4 h-4" />
-                      Upload Foto Bukti Visit
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => handleSelectPhoto(e.target.files?.[0] || null)}
-                      />
-                    </label>
-                    <span className="text-[11px] text-[#6B7280]">JPG / PNG maks. 6 MB · Tanpa watermark web</span>
-                  </div>
-
-                  {photo && (
-                    <div className="p-2.5 rounded-lg bg-white border border-[#E5E7EB] flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        {photoPreviewUrl ? (
-                          <img
-                            src={photoPreviewUrl}
-                            alt="Preview bukti visit"
-                            className="w-12 h-12 rounded-lg object-cover border border-[#E5E7EB] shrink-0"
-                          />
-                        ) : (
-                          <div className="w-10 h-10 rounded-lg bg-[#FAF8FD] border border-[#E9D5FF] flex items-center justify-center shrink-0">
-                            <ImageIcon className="w-4 h-4 text-[#5B2C91]" />
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="text-[12px] font-semibold text-[#111827] truncate">{photo.name}</div>
-                          <div className="text-[11px] text-[#6B7280]">
-                            {(photo.size / 1024 / 1024).toFixed(2)} MB · Foto asli siap dikirim
-                          </div>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleSelectPhoto(null)}
-                        aria-label="Hapus foto"
-                        className="p-1.5 rounded-md bg-[#DC2626] hover:bg-[#B91C1C] text-white shrink-0 transition-colors"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[12px] font-medium text-[#374151] mb-1">
-                    Status Setelah Follow Up
-                  </label>
-                  <input
-                    disabled
-                    value={activityResult ? statusAfter : '-'}
-                    className="w-full h-[40px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] text-[13px] font-semibold text-[#111827]"
-                  />
-                </div>
-                {(statusAfter === 'Pending' || !effectiveCanEdit) && (
-                  <div>
-                    <label className="block text-[12px] font-medium text-[#374151] mb-1">
-                      Next Action Date (Opsional)
-                    </label>
-                    <input
-                      type="date"
-                      disabled={!effectiveCanEdit}
-                      value={nextActionDate}
-                      onChange={(e) => setNextActionDate(e.target.value)}
-                      className="w-full h-[40px] px-3 rounded-lg border border-[#D1D5DB] disabled:bg-[#F9FAFB] disabled:text-[#6B7280] text-[13px] focus:border-[#5B2C91] focus:outline-none"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[12px] font-medium text-[#374151] mb-1">Remarks</label>
-                <textarea
-                  rows={3}
-                  disabled={!effectiveCanEdit}
-                  value={remarks}
-                  onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="Tuliskan detail produk, hasil kunjungan/telepon..."
-                  className="w-full p-3 rounded-lg border border-[#D1D5DB] disabled:bg-[#F9FAFB] disabled:text-[#6B7280] text-[13px] focus:border-[#5B2C91] focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {effectiveCanEdit && (
-              <div className="px-4 lg:px-5 py-3.5 bg-[#FAFAFC] border-t border-[#F3F4F6]">
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="h-[40px] px-4 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[13px] font-semibold inline-flex items-center gap-2 disabled:opacity-60 transition-colors"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  {submitting ? 'Menyimpan...' : 'Submit Follow Up'}
-                </button>
-              </div>
-            )}
-          </form>
+          <section className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-white">
+            <header className="border-b border-[#F3F4F6] px-4 py-3 text-[11px] font-bold text-[#111827]">2. FOLLOW-UP</header>
+            <div className="p-4"><p className="text-[12px] leading-relaxed text-[#6B7280]">Catat aktivitas untuk lead ini. Tambahkan lead lain bila telepon atau kunjungan mencakup beberapa kebutuhan nasabah.</p>
+            {feedback && <p role="alert" className="mt-3 text-[12px] text-red-700">{feedback.text}</p>}
+            {effectiveCanEdit && <button type="button" onClick={()=>setActivityOpen(true)} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#5B2C91] px-4 py-2.5 text-[12px] font-semibold text-white hover:bg-[#4A1E7A]"><CheckCircle2 className="h-4 w-4" />Catat follow-up</button>}</div>
+          </section>
           )}
         </div>
 

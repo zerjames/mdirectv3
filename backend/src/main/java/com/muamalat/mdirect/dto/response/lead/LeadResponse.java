@@ -7,6 +7,9 @@ import java.util.*;
 public record LeadResponse(
     UUID leadId,
     UUID customerId,
+    UUID customerCategoryId,
+    UUID segmentId,
+    UUID productId,
     String referenceNo,
     String clientName,
     String customerCategory,
@@ -46,4 +49,4 @@ public record LeadResponse(
     String closedResult,
     Instant createdAt,
     boolean isOverdue,
-    boolean isClosedBySystem) {}
+    boolean isClosedBySystem, UUID channelId, String channel, String channelCode, UUID sourceLeadId, String outcomeType, String outcomeLabel, String customerPhotoUrl) {}

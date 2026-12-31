@@ -11,4 +11,4 @@ public record AttendanceView(
     String workModeName,
     UUID leaveRequestId,
     Instant checkedInAt,
-    Instant updatedAt) {}
+    Instant updatedAt, Double latitude, Double longitude, String locationName) {}

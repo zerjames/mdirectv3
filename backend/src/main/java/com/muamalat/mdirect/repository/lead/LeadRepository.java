@@ -58,10 +58,11 @@ public class LeadRepository {
       BigDecimal amount,
       String remarks,
       LocalDate today,
-      Instant now) {
+      Instant now, UUID channelId) {
     var params =
         new MapSqlParameterSource()
             .addValue("actor", actor, Types.OTHER)
+            .addValue("channel", channelId, Types.OTHER)
             .addValue("referenceNo", referenceNo, Types.VARCHAR)
             .addValue("clientName", clientName, Types.VARCHAR)
             .addValue("categoryKey", customerCategoryKey, Types.VARCHAR)
@@ -76,12 +77,35 @@ public class LeadRepository {
     try {
       String id =
           jdbc.queryForObject(
-              "SELECT fn_create_own_lead(:actor, :referenceNo, :clientName, :categoryKey,"
+              "SELECT fn_create_own_lead_with_channel(:actor, :referenceNo, :clientName, :categoryKey,"
                   + " :segmentKey, :productKey, :leadTypeKey, :currencyCode, :amount, :remarks,"
-                  + " :today, :now)::text",
+                  + " :today, :now, :channel)::text",
               params,
               String.class);
       return UUID.fromString(id);
+    } catch (DataAccessException e) {
+      throw PgErrors.translate(e);
+    }
+  }
+
+  public void updateDetails(UUID actor, UUID leadId, com.muamalat.mdirect.dto.request.lead.CreateLeadRequest request, LocalDate today, Instant now) {
+    try {
+      jdbc.queryForObject(
+          "SELECT fn_update_lead_details(:actor,:leadId,:referenceNo,:clientName,:category,:segment,:product,:channel,:amount,:currency,:remarks,:today,:now)::text",
+          new MapSqlParameterSource().addValue("actor", actor, Types.OTHER)
+              .addValue("leadId", leadId, Types.OTHER)
+              .addValue("referenceNo", request.referenceNo(), Types.VARCHAR)
+              .addValue("clientName", request.clientName(), Types.VARCHAR)
+              .addValue("category", request.customerCategoryId(), Types.OTHER)
+              .addValue("segment", request.segmentId(), Types.OTHER)
+              .addValue("product", request.productId(), Types.OTHER)
+              .addValue("channel", request.channelId(), Types.OTHER)
+              .addValue("amount", request.amount(), Types.NUMERIC)
+              .addValue("currency", request.currencyCode(), Types.VARCHAR)
+              .addValue("remarks", request.remarks(), Types.VARCHAR)
+              .addValue("today", today, Types.DATE)
+              .addValue("now", now.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE),
+          String.class);
     } catch (DataAccessException e) {
       throw PgErrors.translate(e);
     }

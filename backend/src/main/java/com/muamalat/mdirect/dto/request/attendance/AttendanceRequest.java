@@ -5,4 +5,4 @@ import jakarta.validation.constraints.NotBlank;
 import java.time.*;
 import java.util.*;
 
-public record AttendanceRequest(@JsonAlias("mode") @NotBlank String workMode) {}
+public record AttendanceRequest(@JsonAlias("mode") @NotBlank String workMode, Double latitude, Double longitude, String locationName) {}
