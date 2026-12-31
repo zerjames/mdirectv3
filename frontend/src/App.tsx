@@ -321,6 +321,7 @@ export default function App() {
   );
   const [myLeadCount, setMyLeadCount] = useState<number>(0);
   const [myLeadsHeaderSummary, setMyLeadsHeaderSummary] = useState<string>('');
+  const [myLeadsEligibleCount, setMyLeadsEligibleCount] = useState<number>(0);
   const [followUpSignal, setFollowUpSignal] = useState(0);
   const [todayAttendance, setTodayAttendance] = useState<AttendanceRecord | null>(null);
   const [checkInLocationName, setCheckInLocationName] = useState<string>('');
@@ -626,24 +627,36 @@ export default function App() {
       headerAction={
         page === 'my-leads' ? (
           <div className="flex items-center gap-2">
-          <button type="button" onClick={() => setFollowUpSignal(n => n + 1)} className="h-[38px] px-3 rounded-lg border border-[#DDD6FE] bg-white text-[#5B2C91] text-[12px] font-semibold inline-flex items-center justify-center">+ Follow-up</button>
-          <button
-            type="button"
-            onClick={() =>
-              applyRoute({
-                page: 'new-lead',
-                selectedLeadId: null,
-                returnPage: 'my-leads',
-                selectedDownlineNik: '',
-                selectedDownlineName: '',
-                myLeadsQuickFilter,
-              })
-            }
-            className="h-[38px] px-4 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>Lead baru</span>
-          </button>
+            <button
+              type="button"
+              disabled={myLeadsEligibleCount === 0}
+              title={
+                myLeadsEligibleCount === 0
+                  ? 'Tidak ada lead aktif yang dapat di-follow-up'
+                  : 'Pilih beberapa lead untuk follow-up sekaligus'
+              }
+              onClick={() => setFollowUpSignal((n) => n + 1)}
+              className="h-[38px] px-3.5 rounded-lg border border-[#5B2C91] bg-white text-[#5B2C91] hover:bg-purple-50 disabled:opacity-50 disabled:cursor-not-allowed text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <span>Follow Up Banyak</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applyRoute({
+                  page: 'new-lead',
+                  selectedLeadId: null,
+                  returnPage: 'my-leads',
+                  selectedDownlineNik: '',
+                  selectedDownlineName: '',
+                  myLeadsQuickFilter,
+                })
+              }
+              className="h-[38px] px-4 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>Lead baru</span>
+            </button>
           </div>
         ) : page === 'downline-leads' ? (
           <button
@@ -754,6 +767,7 @@ export default function App() {
           user={user}
           initialQuickFilter={myLeadsQuickFilter}
           onSummaryChange={handleMyLeadsSummaryChange}
+          onEligibleCountChange={setMyLeadsEligibleCount}
           followUpSignal={followUpSignal}
           onQuickFilterChange={(qf) => {
             setMyLeadsQuickFilter(qf);

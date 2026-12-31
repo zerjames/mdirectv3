@@ -2,21 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Search,
-  MapPin,
+  Loader2,
   Shield,
   ArrowRightLeft,
   ArrowUpDown,
   Calendar,
-  AlertCircle,
-  Image as ImageIcon,
-  MessageSquare,
   SlidersHorizontal,
   RotateCcw,
   CheckCircle2,
-  XCircle,
-  Ban,
+  CheckSquare,
+  Crosshair,
+  ArrowRight,
   X,
-  Crown,
   Layers,
   ChevronDown,
   ChevronRight,
@@ -33,7 +30,7 @@ import {
   reportApiError,
   User,
 } from '../api';
-import { CustomerLeadCard, groupCustomerLeads } from '../components/CustomerLeadCard';
+import { CustomerLeadCard, groupCustomerLeads, isLeadEligible } from '../components/CustomerLeadCard';
 import { BatchActivityModal } from '../components/BatchActivityModal';
 import { FollowUpProgress } from '../components/FollowUpProgress';
 import { BulkReassignModal } from '../components/BulkReassignModal';
@@ -41,13 +38,11 @@ import {
   getDateKeyInTimeZone,
   MyLeadsQuickFilter,
   resolveWorkSchedule,
-  shiftDateKey,
 } from '../utils/displayFormat';
 
 type StageKey = 'Open' | 'Pending' | 'Closed';
 type ColumnOrderMode = 'open-first' | 'pending-first';
 type GroupByKey = 'none' | 'leadsType' | 'segment' | 'product' | 'channel' | 'source';
-type DateFilterPreset = 'all' | 'today' | '7d' | '30d' | 'mtd' | 'custom';
 type LeadSortBy = 'priority' | 'date-desc' | 'date-asc' | 'due-asc';
 
 interface MyLeadsPageProps {
@@ -57,6 +52,7 @@ interface MyLeadsPageProps {
   initialQuickFilter?: MyLeadsQuickFilter;
   onQuickFilterChange?: (qf: MyLeadsQuickFilter) => void;
   onSummaryChange?: (total: number, totalAmount: number) => void;
+  onEligibleCountChange?: (count: number) => void;
   onNewLead: () => void;
   followUpSignal?: number;
   onOpenLead: (leadId: string) => void;
@@ -158,17 +154,22 @@ export function MyLeadsPage({
   initialQuickFilter = 'all',
   onQuickFilterChange,
   onSummaryChange,
+  onEligibleCountChange,
   onNewLead,
   followUpSignal,
   onOpenLead,
   onBackToTeam: _onBackToTeam,
   onStaffLoaded,
 }: MyLeadsPageProps) {
-  const [activityOpen,setActivityOpen]=useState(false);
-  const [activityCustomerId,setActivityCustomerId]=useState<string>();
-  const [selectedLeadIds,setSelectedLeadIds]=useState<string[]>([]);
-  const [channelFilter,setChannelFilter]=useState('ALL');
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [activityCustomerId, setActivityCustomerId] = useState<string>();
+  const [selectionMode, setSelectionMode] = useState<boolean>(false);
+  const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
+  const [highlightedLeadId, setHighlightedLeadId] = useState<string | null>(null);
+  const [jumpCursor, setJumpCursor] = useState<number>(0);
+  const [channelFilter, setChannelFilter] = useState('ALL');
   const followUpSignalSeen = useRef(followUpSignal || 0);
+  const highlightTimerRef = useRef<number | null>(null);
   const [board, setBoard] = useState<LeadBoardResponse>(EMPTY_BOARD);
   const [rmOptions, setRmOptions] = useState<AssignableRm[]>([]);
   const [loadingRms, setLoadingRms] = useState(false);
@@ -185,22 +186,35 @@ export function MyLeadsPage({
   const [sourceFilter, setSourceFilter] = useState<string>('ALL');
   const [groupBy, setGroupBy] = useState<GroupByKey>('none');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [datePreset, setDatePreset] = useState<DateFilterPreset>('all');
-  const [startDate, setStartDate] = useState<string>('');
-  const [endDate, setEndDate] = useState<string>('');
+  const [selectedDate, setSelectedDate] = useState<string>('');
   const [sortBy, setSortBy] = useState<LeadSortBy>('priority');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [columnOrder, setColumnOrder] = useState<ColumnOrderMode>('open-first');
   const [filterPanelOpen, setFilterPanelOpen] = useState<boolean>(false);
+  const [mobileDateOpen, setMobileDateOpen] = useState<boolean>(false);
   const [mobileStage, setMobileStage] = useState<StageKey>('Open');
   const [loading, setLoading] = useState<boolean>(true);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
 
-  useEffect(()=>{setSelectedLeadIds([]);},[mode,downlineNik,statusFilter,sourceFilter,channelFilter,quickFilter,datePreset,startDate,endDate,debouncedSearch]);
-  useEffect(()=>{if(followUpSignal !== undefined && followUpSignal !== followUpSignalSeen.current){followUpSignalSeen.current=followUpSignal;setActivityCustomerId(undefined);setActivityOpen(true);}},[followUpSignal]);
+  // Preserve selectionMode and selectedLeadIds across search & filter changes; only reset on scope switch
+  useEffect(() => {
+    setSelectedLeadIds([]);
+    setSelectionMode(false);
+    setHighlightedLeadId(null);
+    setJumpCursor(0);
+  }, [mode, downlineNik]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
+  const mobileDateRef = useRef<HTMLDivElement | null>(null);
   const onStaffLoadedRef = useRef(onStaffLoaded);
   onStaffLoadedRef.current = onStaffLoaded;
 
@@ -232,15 +246,32 @@ export function MyLeadsPage({
   }, [filterPanelOpen]);
 
   useEffect(() => {
+    if (!mobileDateOpen) return;
+    function handleOutside(e: MouseEvent) {
+      if (mobileDateRef.current && !mobileDateRef.current.contains(e.target as Node)) {
+        setMobileDateOpen(false);
+      }
+    }
+    function handleEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') setMobileDateOpen(false);
+    }
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [mobileDateOpen]);
+
+  useEffect(() => {
     setQuickFilter(initialQuickFilter);
   }, [initialQuickFilter]);
 
   useEffect(() => {
     setStatusFilter('ALL');
-    setSourceFilter('ALL'); setChannelFilter('ALL');
-    setDatePreset('all');
-    setStartDate('');
-    setEndDate('');
+    setSourceFilter('ALL');
+    setChannelFilter('ALL');
+    setSelectedDate('');
     setSortBy('priority');
     setSearchQuery('');
     setDebouncedSearch('');
@@ -264,11 +295,11 @@ export function MyLeadsPage({
           memberId: mode === 'downline' ? downlineNik : undefined,
           quickFilter,
           status: statusFilter,
-          source: sourceFilter, channel: channelFilter,
+          source: sourceFilter,
+          channel: channelFilter,
           search: debouncedSearch || undefined,
-          datePreset,
-          startDate: datePreset === 'custom' && startDate ? startDate : undefined,
-          endDate: datePreset === 'custom' && endDate ? endDate : undefined,
+          datePreset: selectedDate ? 'custom' : 'today',
+          endDate: selectedDate || undefined,
           groupBy,
           sort: sortBy,
         },
@@ -308,11 +339,10 @@ export function MyLeadsPage({
     downlineNik,
     quickFilter,
     statusFilter,
-    sourceFilter, channelFilter,
+    sourceFilter,
+    channelFilter,
     debouncedSearch,
-    datePreset,
-    startDate,
-    endDate,
+    selectedDate,
     groupBy,
     sortBy,
     reloadNonce,
@@ -328,7 +358,6 @@ export function MyLeadsPage({
   const quickFilterCounts = board.quickFilterCounts || EMPTY_BOARD.quickFilterCounts;
   const summaryStats = board.summary || EMPTY_BOARD.summary;
   const knownSources = board.availableSources || [];
-  const isPastArchiveDateFilter = Boolean(summaryStats.isPastArchiveDateFilter);
 
   const canQuickReassign = Boolean(
     mode === 'downline' &&
@@ -339,6 +368,35 @@ export function MyLeadsPage({
 
   const isStaffOnLeave = Boolean(staff?.onLeave);
   const activeOpenPendingCount = Number(summaryStats.activeOpenPendingCount ?? 0);
+  const eligibleLeadCount = useMemo(() => {
+    const allItems = [
+      ...(columns.Open?.items || []),
+      ...(columns.Pending?.items || []),
+      ...(columns.Closed?.items || []),
+    ];
+    return allItems.filter((lead) => isLeadEligible(lead, todayKey)).length;
+  }, [columns, todayKey]);
+
+  useEffect(() => {
+    onEligibleCountChange?.(eligibleLeadCount);
+  }, [eligibleLeadCount, onEligibleCountChange]);
+
+  useEffect(() => {
+    if (followUpSignal !== undefined && followUpSignal !== followUpSignalSeen.current) {
+      followUpSignalSeen.current = followUpSignal;
+      if (mode !== 'my') return;
+      if (!selectionMode) {
+        if (eligibleLeadCount > 0) {
+          setSelectionMode(true);
+        }
+      } else if (selectedLeadIds.length > 0) {
+        setActivityCustomerId(undefined);
+        setActivityOpen(true);
+      } else {
+        setSelectionMode(false);
+      }
+    }
+  }, [followUpSignal, mode, selectionMode, selectedLeadIds.length, eligibleLeadCount]);
 
   useEffect(() => {
     if (!canQuickReassign) {
@@ -433,68 +491,12 @@ export function MyLeadsPage({
     }
   }
 
-  function handleSelectDatePreset(preset: DateFilterPreset) {
-    setDatePreset(preset);
-    if (preset === 'all') {
-      setStartDate('');
-      setEndDate('');
+  function handleChangeReferenceDate(nextDate: string) {
+    if (!nextDate || nextDate === todayKey) {
+      setSelectedDate('');
       return;
     }
-    if (preset === 'custom') {
-      if (!startDate) setStartDate(shiftDateKey(todayKey, -6));
-      if (!endDate) setEndDate(todayKey);
-      return;
-    }
-    setEndDate(todayKey);
-    if (preset === 'today') {
-      setStartDate(todayKey);
-    } else if (preset === '7d') {
-      setStartDate(shiftDateKey(todayKey, -6));
-    } else if (preset === '30d') {
-      setStartDate(shiftDateKey(todayKey, -29));
-    } else {
-      setStartDate(`${todayKey.slice(0, 7)}-01`);
-    }
-  }
-
-  function handleChangeStartDate(nextStart: string) {
-    if (!nextStart) {
-      if (!endDate) {
-        setDatePreset('all');
-        setStartDate('');
-      } else {
-        setDatePreset('custom');
-        setStartDate('');
-      }
-      return;
-    }
-    setDatePreset('custom');
-    if (endDate && nextStart > endDate) {
-      setStartDate(endDate);
-      setEndDate(nextStart);
-    } else {
-      setStartDate(nextStart);
-    }
-  }
-
-  function handleChangeEndDate(nextEnd: string) {
-    if (!nextEnd) {
-      if (!startDate) {
-        setDatePreset('all');
-        setEndDate('');
-      } else {
-        setDatePreset('custom');
-        setEndDate('');
-      }
-      return;
-    }
-    setDatePreset('custom');
-    if (startDate && nextEnd < startDate) {
-      setEndDate(startDate);
-      setStartDate(nextEnd);
-    } else {
-      setEndDate(nextEnd);
-    }
+    setSelectedDate(nextDate);
   }
 
   const advancedFilterCount = useMemo(() => {
@@ -508,12 +510,30 @@ export function MyLeadsPage({
     return n;
   }, [sortBy, statusFilter, sourceFilter, channelFilter, groupBy, columnOrder]);
 
+  const isDateFilterActive = Boolean(selectedDate && selectedDate !== todayKey);
+  const effectiveAsOfDate = useMemo(
+    () => selectedDate || board.asOfDate || todayKey,
+    [selectedDate, board.asOfDate, todayKey]
+  );
+
+  const formattedAsOfDate = useMemo(
+    () => formatDateID(`${effectiveAsOfDate}T12:00:00`),
+    [effectiveAsOfDate]
+  );
+
+  const formattedAsOfShortDate = useMemo(() => {
+    const d = new Date(`${effectiveAsOfDate}T12:00:00`);
+    if (Number.isNaN(d.getTime())) return effectiveAsOfDate;
+    return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }).replace(/\./g, '');
+  }, [effectiveAsOfDate]);
+
+  const isSearchDebouncing = searchQuery.trim() !== debouncedSearch;
+  const isBoardLoading = loading || isSearchDebouncing;
+
   const hasActiveFilters =
     quickFilter !== 'all' ||
     advancedFilterCount > 0 ||
-    datePreset !== 'all' ||
-    Boolean(startDate) ||
-    Boolean(endDate) ||
+    isDateFilterActive ||
     searchQuery.trim().length > 0;
 
   function handleSelectQuickFilter(next: MyLeadsQuickFilter) {
@@ -535,40 +555,199 @@ export function MyLeadsPage({
     setQuickFilter('all');
     onQuickFilterChange?.('all');
     setStatusFilter('ALL');
-    setSourceFilter('ALL'); setChannelFilter('ALL');
+    setSourceFilter('ALL');
+    setChannelFilter('ALL');
     setGroupBy('none');
     setCollapsedGroups({});
     setColumnOrder('open-first');
-    setDatePreset('all');
-    setStartDate('');
-    setEndDate('');
+    setSelectedDate('');
     setSortBy('priority');
     setSearchQuery('');
     setDebouncedSearch('');
     setFilterPanelOpen(false);
+    setMobileDateOpen(false);
   }
 
-  function renderCustomerCards(items: Lead[], stage: StageKey) {
-    return groupCustomerLeads(items).map(group => <CustomerLeadCard key={group.customerId} group={group}
-      today={todayKey} date={board.asOfDate} showProgress selectedIds={selectedLeadIds}
-      onToggle={mode==='my' ? lead => setSelectedLeadIds(ids => ids.includes(lead.leadId) ? ids.filter(id=>id!==lead.leadId) : [...ids,lead.leadId]) : undefined}
-      onFollowCustomer={mode==='my' ? customerId => {setActivityCustomerId(customerId);setActivityOpen(true);} : undefined}
-      onOpenLead={onOpenLead} onReassign={canQuickReassign ? openReassignModal : undefined} />);
+  function exitSelectionMode() {
+    setSelectionMode(false);
+    setSelectedLeadIds([]);
+    setHighlightedLeadId(null);
+    setJumpCursor(0);
+  }
+
+  function toggleLeadSelection(lead: Lead) {
+    setSelectedLeadIds((ids) =>
+      ids.includes(lead.leadId) ? ids.filter((id) => id !== lead.leadId) : [...ids, lead.leadId]
+    );
+  }
+
+  function toggleCustomerSelection(leads: Lead[]) {
+    setSelectedLeadIds((ids) => {
+      const allSelected = leads.every((l) => ids.includes(l.leadId));
+      if (allSelected) {
+        return ids.filter((id) => !leads.some((l) => l.leadId === id));
+      }
+      const next = new Set(ids);
+      leads.forEach((l) => next.add(l.leadId));
+      return Array.from(next);
+    });
+  }
+
+  function jumpToSelectedLead() {
+    if (selectedLeadIds.length === 0) return;
+    const idx = jumpCursor % selectedLeadIds.length;
+    const targetId = selectedLeadIds[idx];
+    setJumpCursor((idx + 1) % selectedLeadIds.length);
+
+    const targetStage = orderedStages.find((st) =>
+      (columns[st]?.items || []).some((item) => item.leadId === targetId)
+    );
+    if (targetStage && mobileStage !== targetStage) {
+      setMobileStage(targetStage);
+    }
+
+    window.setTimeout(() => {
+      const nodes = document.querySelectorAll<HTMLElement>(`[data-lead-id="${targetId}"]`);
+      const visibleNode = Array.from(nodes).find((el) => el.offsetParent !== null) || nodes[0];
+      if (visibleNode) {
+        visibleNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      setHighlightedLeadId(targetId);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedLeadId((curr) => (curr === targetId ? null : curr));
+      }, 2000);
+    }, 90);
+  }
+
+  function renderCustomerCards(items: Lead[], _stage: StageKey) {
+    return groupCustomerLeads(items).map((group) => (
+      <CustomerLeadCard
+        key={group.customerId}
+        group={group}
+        today={todayKey}
+        date={board.asOfDate}
+        showProgress
+        readOnly={mode === 'downline'}
+        selectedIds={selectionMode ? selectedLeadIds : []}
+        highlightedLeadId={highlightedLeadId}
+        onToggle={mode === 'my' && selectionMode ? toggleLeadSelection : undefined}
+        onToggleCustomer={mode === 'my' && selectionMode ? toggleCustomerSelection : undefined}
+        onFollowCustomer={
+          mode === 'my' && !selectionMode
+            ? (customerId) => {
+                setActivityCustomerId(customerId);
+                setActivityOpen(true);
+              }
+            : undefined
+        }
+        onOpenLead={onOpenLead}
+        onReassign={canQuickReassign ? openReassignModal : undefined}
+      />
+    ));
+  }
+
+  function renderSkeletonCards(count: number) {
+    return (
+      <div className="space-y-2.5" aria-busy="true" aria-label="Memuat daftar leads">
+        {Array.from({ length: count }).map((_, idx) => (
+          <div
+            key={idx}
+            className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-white shadow-[0_1px_2px_rgba(17,24,39,0.03)] animate-pulse"
+          >
+            <div className="flex items-center gap-2.5 border-b border-[#F3F4F6] bg-[#FCFAFE] px-3.5 py-3">
+              <div className="h-10 w-10 rounded-full bg-[#EDE9FE] shrink-0" />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="h-3.5 w-2/3 rounded bg-[#E5E7EB]" />
+                <div className="h-2.5 w-1/2 rounded bg-[#F3F4F6]" />
+              </div>
+              <div className="h-5 w-11 rounded-full bg-[#EDE9FE] shrink-0" />
+            </div>
+            <div className="px-3.5 py-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="h-3.5 w-28 rounded bg-[#EDE9FE]" />
+                <div className="h-4 w-14 rounded-full bg-[#F3F4F6]" />
+              </div>
+              <div className="h-2.5 w-3/4 rounded bg-[#F3F4F6]" />
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <div className="h-3 w-20 rounded bg-[#F3F4F6]" />
+                <div className="h-3.5 w-24 rounded bg-[#E5E7EB]" />
+              </div>
+              <div className="pt-2 border-t border-[#F3F4F6]">
+                <div className="h-8 w-full rounded-lg bg-[#EDE9FE]/80" />
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
   }
 
   function renderColumnBody(stage: StageKey, isMobileView = false) {
+    if (isBoardLoading) {
+      return renderSkeletonCards(isMobileView ? 2 : stage === 'Closed' ? 1 : 2);
+    }
+
     const col = columns[stage] || { stage, count: 0, subtotalAmount: 0, items: [], groups: [] };
     const items = col.items || [];
     const groups = col.groups || [];
     const meta = STAGE_META[stage];
 
     if (items.length === 0) {
+      if (hasActiveFilters) {
+        return (
+          <div
+            className={`${
+              isMobileView ? 'bg-white border border-[#E5E7EB] rounded-xl py-10 px-5' : 'py-10 px-4'
+            } text-center space-y-3`}
+          >
+            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-[#F4EFFB] text-[#5B2C91]">
+              <Search className="h-4 w-4" />
+            </div>
+            <div className="space-y-1">
+              <div className="text-[13px] font-semibold text-[#111827]">
+                {searchQuery.trim()
+                  ? `Tidak ada hasil untuk "${searchQuery.trim()}"`
+                  : `Tidak ada lead ${meta.label} sesuai filter`}
+              </div>
+              <p className="text-[12px] text-[#6B7280] leading-relaxed">
+                Ubah kata kunci pencarian atau reset filter untuk melihat kembali daftar leads.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] px-4 text-[12.5px] font-semibold text-white transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+              <span>Reset Filter</span>
+            </button>
+          </div>
+        );
+      }
+
       if (isMobileView) {
         return (
-          <div className="bg-white border border-[#E5E7EB] rounded-xl py-10 px-5 text-center text-[13px] text-[#6B7280]">
-            {mode === 'downline'
-              ? `${staff?.name || 'RM ini'} belum punya lead.`
-              : 'Belum ada lead. Tambahkan lead pertamamu.'}
+          <div className="bg-white border border-[#E5E7EB] rounded-xl py-10 px-5 text-center space-y-2.5 text-[13px] text-[#6B7280]">
+            <div>
+              {mode === 'downline'
+                ? `${staff?.name || 'RM ini'} belum punya lead.`
+                : stage === 'Closed'
+                ? 'Belum ada lead Closed hari ini.'
+                : 'Belum ada lead. Tambahkan lead pertamamu.'}
+            </div>
+            {stage === 'Open' && mode === 'my' && (
+              <button
+                type="button"
+                onClick={onNewLead}
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] px-4 text-[12.5px] font-semibold text-white transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>Tambah lead</span>
+              </button>
+            )}
           </div>
         );
       }
@@ -576,8 +755,8 @@ export function MyLeadsPage({
         <div className="py-12 px-4 text-center space-y-2">
           <div className="text-[13px] text-[#6B7280]">
             {stage === 'Closed'
-              ? isPastArchiveDateFilter
-                ? 'Belum ada lead Closed pada rentang ini'
+              ? isDateFilterActive
+                ? `Belum ada lead Closed ${formattedAsOfShortDate}`
                 : 'Belum ada lead Closed hari ini'
               : 'Belum ada lead'}
           </div>
@@ -621,7 +800,13 @@ export function MyLeadsPage({
                   <span
                     className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums shrink-0 ${meta.groupBadgeClass}`}
                   >
-                    <FollowUpProgress done={grp.followedUpCount} total={grp.count} date={board.asOfDate} />
+                    {isMobileView ? (
+                      <FollowUpProgress done={grp.followedUpCount} total={grp.count} date={board.asOfDate} />
+                    ) : selectionMode ? (
+                      `${grp.items.filter((item) => selectedLeadIds.includes(item.leadId)).length}/${grp.count}`
+                    ) : (
+                      grp.count
+                    )}
                   </span>
                 </button>
                 {isExpanded && (
@@ -646,7 +831,15 @@ export function MyLeadsPage({
                   <Calendar className="w-3 h-3 text-[#059669]" />
                   <span>{group.label}</span>
                 </span>
-                <span className="text-[11px] font-semibold text-[#065F46]/80 tabular-nums"><FollowUpProgress done={group.followedUpCount} total={group.count} date={board.asOfDate} /></span>
+                <span className="text-[11px] font-semibold text-[#065F46]/80 tabular-nums">
+                  {isMobileView ? (
+                    <FollowUpProgress done={group.followedUpCount} total={group.count} date={board.asOfDate} />
+                  ) : selectionMode ? (
+                    `${group.items.filter((item) => selectedLeadIds.includes(item.leadId)).length}/${group.count}`
+                  ) : (
+                    group.count
+                  )}
+                </span>
               </div>
               <div className="space-y-2.5">{renderCustomerCards(group.items, 'Closed')}</div>
             </div>
@@ -661,11 +854,19 @@ export function MyLeadsPage({
   function renderColumnHeader(stage: StageKey, compact?: boolean) {
     const meta = STAGE_META[stage];
     const col = columns[stage] || { stage, count: 0, subtotalAmount: 0, items: [], groups: [] };
+    const colItems = col.items || [];
+    const selectedInStage = selectionMode
+      ? colItems.filter((item) => selectedLeadIds.includes(item.leadId)).length
+      : 0;
     const headerLabel =
-      stage === 'Closed' ? (isPastArchiveDateFilter ? 'Closed' : 'Closed hari ini') : meta.label;
+      stage === 'Closed'
+        ? isDateFilterActive
+          ? `Closed ${formattedAsOfShortDate}`
+          : 'Closed hari ini'
+        : meta.label;
 
     return (
-      <div className={`${meta.headerClass} ${compact ? 'px-3.5 py-2.5' : 'px-4 py-3'}`}>
+      <div className={`shrink-0 ${meta.headerClass} ${compact ? 'px-3.5 py-2.5' : 'px-4 py-3'}`}>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${meta.dotClass}`} />
@@ -673,7 +874,7 @@ export function MyLeadsPage({
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] font-bold tabular-nums shrink-0 ${meta.counterClass}`}
             >
-              <FollowUpProgress done={col.followedUpCount} total={col.count} date={board.asOfDate} />
+              {selectionMode ? `${selectedInStage}/${col.count}` : col.count}
             </span>
           </div>
 
@@ -683,20 +884,32 @@ export function MyLeadsPage({
             </span>
           )}
         </div>
-        {stage === 'Closed' && isPastArchiveDateFilter && (
-          <p className="text-[11px] text-[#065F46]/80 mt-1 leading-snug">
-            Menampilkan arsip Closed sesuai rentang tanggal
-          </p>
-        )}
       </div>
     );
   }
 
   return (
     <div className="space-y-3.5 lg:space-y-4 min-w-0">
-      {activityOpen && <BatchActivityModal initialIds={selectedLeadIds} initialCustomerId={activityCustomerId} onClose={()=>{setActivityOpen(false);setActivityCustomerId(undefined);}} onSaved={()=>{setActivityOpen(false);setActivityCustomerId(undefined);setSelectedLeadIds([]);setReloadNonce(n=>n+1);}} />}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-      </div>
+      {activityOpen && (
+        <BatchActivityModal
+          initialIds={selectedLeadIds}
+          initialCustomerId={activityCustomerId}
+          rmName={user?.name || user?.salesAccount}
+          workSchedule={user?.workSchedule}
+          onClose={() => {
+            setActivityOpen(false);
+            setActivityCustomerId(undefined);
+          }}
+          onSaved={() => {
+            setActivityOpen(false);
+            setActivityCustomerId(undefined);
+            setSelectedLeadIds([]);
+            setSelectionMode(false);
+            setHighlightedLeadId(null);
+            setReloadNonce((n) => n + 1);
+          }}
+        />
+      )}
       {mode === 'downline' && (
         <div className="hidden lg:flex lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 min-w-0 text-[13px] text-[#6B7280] tabular-nums">
@@ -772,411 +985,592 @@ export function MyLeadsPage({
         </div>
       )}
 
-      <div className="space-y-2.5">
-        <div className="lg:hidden space-y-2">
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1 min-w-0">
-              <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama, CIF, no. HP"
-                aria-label="Cari nama, CIF, atau nomor HP"
-                className="w-full h-[44px] pl-9 pr-8 rounded-xl border border-[#E5E7EB] bg-white text-[13.5px] text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#5B2C91] focus:outline-none transition-colors"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Hapus pencarian"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#9CA3AF] hover:text-[#374151]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-
-            <button
-              type="button"
-              aria-label="Filter leads"
-              aria-expanded={filterPanelOpen}
-              aria-controls="myleads-filter-bottom-sheet"
-              onClick={() => setFilterPanelOpen(true)}
-              className={`relative w-[44px] h-[44px] rounded-xl border inline-flex items-center justify-center shrink-0 transition-colors ${
-                filterPanelOpen || advancedFilterCount > 0
-                  ? 'bg-[#FAF8FD] border-[#5B2C91] text-[#5B2C91]'
-                  : 'bg-white border-[#E5E7EB] text-[#374151]'
-              }`}
-            >
-              <SlidersHorizontal className="w-4 h-4 shrink-0" />
-              {advancedFilterCount > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#5B2C91] text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
-                  {advancedFilterCount}
-                </span>
-              )}
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <label
-              className={`relative inline-flex items-center gap-1.5 h-[36px] px-2.5 sm:px-3 rounded-full border text-[12px] sm:text-[12.5px] whitespace-nowrap cursor-pointer transition-colors ${
-                groupBy !== 'none'
-                  ? 'bg-[#FAF8FD] border-[#5B2C91] text-[#5B2C91] font-semibold'
-                  : 'bg-white border-[#E5E7EB] text-[#374151] font-medium'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5 text-[#5B2C91] shrink-0" />
-              <span>
-                {groupBy === 'none'
-                  ? 'Tahap Kanban'
-                  : groupBy === 'channel' ? 'Group: Channel'
-                  : groupBy === 'source' ? 'Group: Source Lead'
-                  : groupBy === 'leadsType'
-                  ? 'Jenis Leads'
-                  : groupBy === 'segment'
-                  ? 'Segment'
-                  : 'Produk'}
-              </span>
-              <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
-              <select
-                aria-label="Group By Leads"
-                value={groupBy}
-                onChange={(e) => setGroupBy(e.target.value as GroupByKey)}
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-              >
-                <option value="none">Group: Tahap Kanban</option>
-                <option value="channel">Channel</option><option value="source">Source Lead</option><option value="leadsType">Group: Jenis Leads</option>
-                <option value="segment">Group: Segment</option>
-                <option value="product">Group: Produk</option>
-              </select>
-            </label>
-
-            <label
-              className={`relative inline-flex items-center gap-1.5 h-[36px] px-2.5 sm:px-3 rounded-full border text-[12px] sm:text-[12.5px] whitespace-nowrap cursor-pointer transition-colors ${
-                datePreset !== 'all'
-                  ? 'bg-[#FAF8FD] border-[#5B2C91] text-[#5B2C91] font-semibold'
-                  : 'bg-white border-[#E5E7EB] text-[#374151] font-medium'
-              }`}
-            >
-              <Calendar className="w-3.5 h-3.5 text-[#6B7280] shrink-0" />
-              <span>
-                {datePreset === 'all'
-                  ? 'Semua tanggal'
-                  : datePreset === 'today'
-                  ? 'Hari ini'
-                  : datePreset === '7d'
-                  ? '7 hari'
-                  : datePreset === '30d'
-                  ? '30 hari'
-                  : datePreset === 'mtd'
-                  ? 'Bulan ini'
-                  : 'Custom'}
-              </span>
-              <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
-              <select
-                aria-label="Filter rentang tanggal"
-                value={datePreset}
-                onChange={(e) => handleSelectDatePreset(e.target.value as DateFilterPreset)}
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-              >
-                <option value="all">Semua tanggal</option>
-                <option value="today">Hari ini</option>
-                <option value="7d">7 hari</option>
-                <option value="30d">30 hari</option>
-                <option value="mtd">Bulan ini</option>
-                <option value="custom">Custom</option>
-              </select>
-            </label>
-          </div>
-        </div>
-
-        <div className="hidden lg:flex items-center gap-2">
+      {/* MOBILE (< lg) Compact 2-Row Toolbar */}
+      <div className="lg:hidden bg-white border border-[#E5E7EB] rounded-xl p-3 space-y-2.5 min-w-0">
+        {/* Mobile Row 1: Search Input + Filter Icon + Follow Up Banyak Icon */}
+        <div className="flex items-center gap-2 min-w-0">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari nama, CIF, no. HP"
-              aria-label="Cari nama, CIF, atau nomor HP"
-              className="w-full h-[38px] pl-9 pr-9 rounded-lg border border-[#E5E7EB] bg-white text-[13px] text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#5B2C91] focus:outline-none transition-colors"
+              placeholder="Cari nama, CIF"
+              aria-label="Cari nama, CIF"
+              className="w-full h-[42px] pl-9 pr-12 rounded-lg border border-[#E5E7EB] bg-[#FAFAFC] focus:bg-white text-[13px] text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#5B2C91] focus:outline-none transition-colors"
             />
-            {searchQuery && (
+            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+              {isBoardLoading && (
+                <Loader2
+                  aria-label="Memuat hasil pencarian"
+                  className="w-3.5 h-3.5 text-[#5B2C91] animate-spin shrink-0"
+                />
+              )}
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Hapus pencarian"
+                  className="text-[#9CA3AF] hover:text-[#374151]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            aria-label="Filter leads"
+            aria-expanded={filterPanelOpen}
+            aria-controls="myleads-filter-bottom-sheet"
+            onClick={() => {
+              setMobileDateOpen(false);
+              setFilterPanelOpen(true);
+            }}
+            className={`relative w-[42px] h-[42px] rounded-lg border inline-flex items-center justify-center shrink-0 transition-colors ${
+              filterPanelOpen || advancedFilterCount > 0
+                ? 'bg-[#FAF8FD] border-[#5B2C91] text-[#5B2C91]'
+                : 'bg-white border-[#E5E7EB] text-[#374151]'
+            }`}
+          >
+            <SlidersHorizontal className="w-4 h-4 shrink-0" />
+            {advancedFilterCount > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#5B2C91] text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                {advancedFilterCount}
+              </span>
+            )}
+          </button>
+
+          {mode === 'my' && (
+            <button
+              type="button"
+              aria-label="Follow Up Banyak"
+              aria-pressed={selectionMode}
+              disabled={!selectionMode && (eligibleLeadCount === 0 || isBoardLoading)}
+              title={
+                !selectionMode && eligibleLeadCount === 0
+                  ? 'Tidak ada lead aktif yang dapat di-follow-up'
+                  : selectionMode
+                  ? 'Keluar mode pilih Follow Up Banyak'
+                  : 'Follow Up Banyak'
+              }
+              onClick={() => {
+                if (selectionMode) {
+                  exitSelectionMode();
+                } else {
+                  setMobileDateOpen(false);
+                  setSelectionMode(true);
+                }
+              }}
+              className={`w-[42px] h-[42px] rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] disabled:opacity-50 disabled:cursor-not-allowed text-white inline-flex items-center justify-center shrink-0 transition-all ${
+                selectionMode ? 'ring-2 ring-[#5B2C91]/35 ring-offset-1' : ''
+              }`}
+            >
+              <CheckSquare className="w-4 h-4 shrink-0" />
+            </button>
+          )}
+        </div>
+
+        {/* Short hint directly below Row 1 when Follow Up Banyak selection mode is active */}
+        {mode === 'my' && selectionMode && (
+          <div className="rounded-lg border border-[#DDD6FE] bg-[#FAF8FD] px-2.5 py-2 flex items-center justify-between gap-2 text-[11.5px]">
+            <div className="min-w-0 text-[#3B1A66] leading-snug">
+              <span className="font-semibold">Mode pilih aktif:</span>{' '}
+              <span>centang lead untuk follow-up sekaligus ({selectedLeadIds.length} dipilih).</span>
+            </div>
+            <button
+              type="button"
+              onClick={exitSelectionMode}
+              className="shrink-0 rounded-md border border-[#D1D5DB] bg-white px-2 py-1 text-[11px] font-semibold text-[#374151] hover:bg-[#F9FAFB]"
+            >
+              Batal
+            </button>
+          </div>
+        )}
+
+        {/* Mobile Row 2: Quick Filter Dropdown (with overdue red dot) + Date Popover Trigger */}
+        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#F3F4F6] min-w-0">
+          <div className="relative min-w-0">
+            <select
+              id="myleads-quick-filter-mobile"
+              aria-label="Filter cepat leads"
+              value={quickFilter}
+              onChange={(e) => handleSelectQuickFilter(e.target.value as MyLeadsQuickFilter)}
+              className={`w-full h-[38px] pl-2.5 pr-7 rounded-lg border text-[12px] font-medium focus:border-[#5B2C91] focus:outline-none transition-colors truncate ${
+                quickFilter === 'overdue'
+                  ? 'bg-[#FEF2F2] border-[#DC2626] text-[#DC2626]'
+                  : quickFilter !== 'all'
+                  ? 'bg-[#FAF8FD] border-[#5B2C91] text-[#5B2C91]'
+                  : 'bg-white border-[#E5E7EB] text-[#111827]'
+              }`}
+            >
+              <option value="all">Semua ({quickFilterCounts.all})</option>
+              <option value="follow-up">Perlu follow up ({quickFilterCounts.followUp})</option>
+              <option value="overdue">Overdue ({quickFilterCounts.overdue})</option>
+              <option value="priority">Prioritas ({quickFilterCounts.priority})</option>
+            </select>
+            {(quickFilterCounts.overdue > 0 || summaryStats.overdueCount > 0) && (
+              <span
+                data-testid="mobile-overdue-dot"
+                aria-label="Ada lead overdue"
+                className="pointer-events-none absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-[#DC2626] ring-2 ring-white"
+              />
+            )}
+          </div>
+
+          <div className="relative min-w-0" ref={mobileDateRef}>
+            <button
+              type="button"
+              id="myleads-date-trigger-mobile"
+              aria-expanded={mobileDateOpen}
+              aria-controls="myleads-mobile-date-popover"
+              aria-label="Pilih tanggal acuan"
+              onClick={() => setMobileDateOpen((open) => !open)}
+              className={`w-full h-[38px] px-2.5 rounded-lg border text-[12px] font-medium inline-flex items-center justify-between gap-1.5 transition-colors min-w-0 ${
+                mobileDateOpen || isDateFilterActive
+                  ? 'bg-[#FAF8FD] border-[#5B2C91] text-[#5B2C91]'
+                  : 'bg-white border-[#E5E7EB] text-[#111827]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <Calendar className="w-3.5 h-3.5 text-[#5B2C91] shrink-0" />
+                <span className="truncate">
+                  {isDateFilterActive ? formattedAsOfDate : 'Hari ini'}
+                </span>
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-[#6B7280] shrink-0 transition-transform ${
+                  mobileDateOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {mobileDateOpen && (
+              <div
+                id="myleads-mobile-date-popover"
+                role="dialog"
+                aria-label="Pengaturan tanggal acuan"
+                className="absolute top-full right-0 mt-1.5 w-[276px] max-w-[calc(100vw-32px)] z-40 rounded-xl border border-[#E5E7EB] bg-white p-3.5 shadow-[0_12px_32px_rgba(17,24,39,0.16)] space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FAF8FD] border border-[#DDD6FE] text-[11px] font-semibold text-[#5B2C91]">
+                    <Calendar className="w-3 h-3 shrink-0" />
+                    <span>
+                      Posisi per {formattedAsOfDate}
+                      {!isDateFilterActive ? ' (Hari ini)' : ''}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMobileDateOpen(false)}
+                    aria-label="Tutup pilihan tanggal"
+                    className="p-1 rounded-md text-[#6B7280] hover:bg-[#F3F4F6]"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <p className="text-[11px] text-[#6B7280] leading-relaxed">
+                  Menampilkan lead aktif dan lead Closed tepat pada tanggal acuan yang dipilih.
+                </p>
+
+                <div>
+                  <label
+                    htmlFor="myleads-mobile-date-asof"
+                    className="block text-[11.5px] font-semibold text-[#374151] mb-1"
+                  >
+                    Pilih tanggal acuan
+                  </label>
+                  <input
+                    id="myleads-mobile-date-asof"
+                    type="date"
+                    aria-label="Tanggal acuan leads mobile"
+                    value={selectedDate || todayKey}
+                    onChange={(e) => {
+                      handleChangeReferenceDate(e.target.value);
+                      setMobileDateOpen(false);
+                    }}
+                    className="w-full h-[38px] px-2.5 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#F3F4F6]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDate('');
+                      setMobileDateOpen(false);
+                    }}
+                    className="h-[34px] px-3 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[12px] font-semibold transition-colors"
+                  >
+                    Hari ini
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileDateOpen(false)}
+                    className="h-[34px] px-3 rounded-lg border border-[#D1D5DB] bg-white text-[12px] font-semibold text-[#374151]"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* DESKTOP (>= lg) Single-Row Top Toolbar */}
+      <div className="hidden lg:block bg-white border border-[#E5E7EB] rounded-xl p-3 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari nama nasabah, CIF, produk..."
+              aria-label="Cari nama, CIF, atau produk"
+              className="w-full h-[38px] pl-9 pr-14 rounded-lg border border-[#E5E7EB] bg-[#FAFAFC] focus:bg-white text-[13px] text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#5B2C91] focus:outline-none transition-colors"
+            />
+            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+              {isBoardLoading && (
+                <Loader2
+                  aria-label="Memuat hasil pencarian"
+                  className="w-3.5 h-3.5 text-[#5B2C91] animate-spin shrink-0"
+                />
+              )}
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Hapus pencarian"
+                  className="text-[#9CA3AF] hover:text-[#374151]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="relative shrink-0">
+            <Layers className="w-3.5 h-3.5 text-[#5B2C91] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <select
+              id="myleads-groupby-bar"
+              aria-label="Group By Leads"
+              value={groupBy}
+              onChange={(e) => setGroupBy(e.target.value as GroupByKey)}
+              className={`w-[144px] h-[38px] pl-7 pr-5 rounded-lg border text-[12.5px] font-medium focus:border-[#5B2C91] focus:outline-none transition-colors ${
+                groupBy !== 'none'
+                  ? 'bg-[#FAF8FD] border-[#5B2C91] text-[#5B2C91]'
+                  : 'bg-white border-[#E5E7EB] hover:border-[#D1D5DB] text-[#111827]'
+              }`}
+            >
+              <option value="none">Kanban</option>
+              <option value="channel">Channel</option>
+              <option value="source">Source</option>
+              <option value="leadsType">Jenis</option>
+              <option value="segment">Segment</option>
+              <option value="product">Produk</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="relative">
+              <Calendar className="w-3.5 h-3.5 text-[#5B2C91] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                id="myleads-date-asof"
+                type="date"
+                aria-label="Tanggal acuan leads"
+                value={selectedDate || todayKey}
+                onChange={(e) => handleChangeReferenceDate(e.target.value)}
+                className={`w-[154px] h-[38px] pl-7 pr-2 rounded-lg border text-[12.5px] font-medium focus:border-[#5B2C91] focus:outline-none transition-colors ${
+                  isDateFilterActive
+                    ? 'bg-[#FAF8FD] border-[#5B2C91] text-[#5B2C91]'
+                    : 'bg-white border-[#E5E7EB] hover:border-[#D1D5DB] text-[#111827]'
+                }`}
+              />
+            </div>
+            {isDateFilterActive && (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Hapus pencarian"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#9CA3AF] hover:text-[#374151]"
+                onClick={() => setSelectedDate('')}
+                className="h-[38px] px-2.5 rounded-lg border border-[#DDD6FE] bg-[#FAF8FD] hover:bg-[#F3ECFC] text-[12px] font-semibold text-[#5B2C91] inline-flex items-center shrink-0 transition-colors"
               >
-                <X className="w-4 h-4" />
+                Hari ini
               </button>
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="relative min-w-0">
-              <Layers className="w-3.5 h-3.5 text-[#5B2C91] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <select
-                id="myleads-groupby-bar"
-                aria-label="Group By Leads"
-                value={groupBy}
-                onChange={(e) => setGroupBy(e.target.value as GroupByKey)}
-                className={`min-w-[192px] h-[38px] pl-8 pr-7 rounded-lg border text-[13px] font-medium focus:border-[#5B2C91] focus:outline-none transition-colors ${
-                  groupBy !== 'none'
-                    ? 'bg-[#FAF8FD] border-[#5B2C91] text-[#5B2C91]'
-                    : 'bg-white border-[#E5E7EB] hover:border-[#D1D5DB] text-[#111827]'
-                }`}
-              >
-                <option value="none">Group: Tahap Kanban</option>
-                <option value="channel">Channel</option><option value="source">Source Lead</option><option value="leadsType">Group: Jenis Leads</option>
-                <option value="segment">Group: Segment</option>
-                <option value="product">Group: Produk</option>
-              </select>
-            </div>
+          {/* Desktop Filter Popover Trigger */}
+          <div className="relative shrink-0" ref={filterMenuRef}>
+            <button
+              type="button"
+              aria-expanded={filterPanelOpen}
+              aria-controls="myleads-filter-popover"
+              onClick={() => setFilterPanelOpen((prev) => !prev)}
+              className={`h-[38px] px-3.5 rounded-lg border text-[13px] font-medium inline-flex items-center justify-center gap-2 transition-colors ${
+                filterPanelOpen || advancedFilterCount > 0
+                  ? 'bg-[#FAF8FD] border-[#5B2C91] text-[#5B2C91]'
+                  : 'bg-white border-[#E5E7EB] text-[#374151] hover:border-[#D1D5DB]'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>Filter</span>
+              {advancedFilterCount > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#5B2C91] text-white text-[10.5px] font-bold inline-flex items-center justify-center tabular-nums">
+                  {advancedFilterCount}
+                </span>
+              )}
+            </button>
 
-            <div className="relative min-w-0">
-              <Calendar className="w-3.5 h-3.5 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <select
-                id="myleads-date-preset"
-                aria-label="Filter rentang tanggal"
-                value={datePreset}
-                onChange={(e) => handleSelectDatePreset(e.target.value as DateFilterPreset)}
-                className="min-w-[162px] h-[38px] pl-8 pr-7 rounded-lg border border-[#E5E7EB] bg-white hover:border-[#D1D5DB] text-[13px] font-medium text-[#111827] focus:border-[#5B2C91] focus:outline-none transition-colors"
+            {filterPanelOpen && (
+              <div
+                id="myleads-filter-popover"
+                className="absolute top-full right-0 mt-2 w-[340px] z-40 bg-white border border-[#E5E7EB] rounded-xl shadow-[0_12px_32px_rgba(17,24,39,0.12)] p-4 space-y-3.5"
               >
-                <option value="all">Semua tanggal</option>
-                <option value="today">Hari ini</option>
-                <option value="7d">7 hari</option>
-                <option value="30d">30 hari</option>
-                <option value="mtd">Bulan ini</option>
-                <option value="custom">Custom</option>
-              </select>
-            </div>
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#F3F4F6]">
+                  <span className="text-[13px] font-bold text-[#111827]">Filter &amp; Urutkan</span>
+                  <button
+                    type="button"
+                    onClick={() => setFilterPanelOpen(false)}
+                    aria-label="Tutup panel filter"
+                    className="p-1 rounded-md text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
 
-            <div className="relative" ref={filterMenuRef}>
-              <button
-                type="button"
-                aria-expanded={filterPanelOpen}
-                aria-controls="myleads-filter-popover"
-                onClick={() => setFilterPanelOpen((prev) => !prev)}
-                className={`h-[38px] px-3.5 rounded-lg border text-[13px] font-medium inline-flex items-center justify-center gap-2 transition-colors ${
-                  filterPanelOpen || advancedFilterCount > 0
-                    ? 'bg-[#FAF8FD] border-[#5B2C91] text-[#5B2C91]'
-                    : 'bg-white border-[#E5E7EB] text-[#374151] hover:border-[#D1D5DB]'
-                }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                <span>Filter</span>
-                {advancedFilterCount > 0 && (
-                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#5B2C91] text-white text-[10.5px] font-bold inline-flex items-center justify-center tabular-nums">
-                    {advancedFilterCount}
-                  </span>
-                )}
-              </button>
+                <div>
+                  <label
+                    htmlFor="myleads-sort-by"
+                    className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#4B5563] mb-1"
+                  >
+                    <ArrowUpDown className="w-3.5 h-3.5 text-[#5B2C91]" />
+                    <span>Urutkan</span>
+                  </label>
+                  <select
+                    id="myleads-sort-by"
+                    aria-label="Urutkan kartu leads"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as LeadSortBy)}
+                    className="w-full h-[36px] px-2.5 rounded-lg border border-[#D1D5DB] bg-white text-[13px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
+                  >
+                    <option value="priority">Prioritas (Muamalat Prioritas &amp; Tenggat)</option>
+                    <option value="date-desc">Tanggal Terbaru ke Terlama</option>
+                    <option value="date-asc">Tanggal Terlama ke Terbaru</option>
+                    <option value="due-asc">Tenggat Terdekat (Due Date)</option>
+                  </select>
+                </div>
 
-              {filterPanelOpen && (
-                <div
-                  id="myleads-filter-popover"
-                  className="absolute top-full right-0 mt-2 w-[340px] z-40 bg-white border border-[#E5E7EB] rounded-xl shadow-[0_12px_32px_rgba(17,24,39,0.12)] p-4 space-y-3.5"
-                >
-                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#F3F4F6]">
-                    <span className="text-[13px] font-bold text-[#111827]">Filter &amp; Urutkan</span>
-                    <button
-                      type="button"
-                      onClick={() => setFilterPanelOpen(false)}
-                      aria-label="Tutup panel filter"
-                      className="p-1 rounded-md text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="myleads-status-filter"
+                      className="block text-[11.5px] font-semibold text-[#4B5563] mb-1"
                     >
-                      <X className="w-4 h-4" />
-                    </button>
+                      Status
+                    </label>
+                    <select
+                      id="myleads-status-filter"
+                      value={statusFilter}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setStatusFilter(next);
+                        if (next === 'Open' || next === 'Pending' || next === 'Closed') {
+                          setMobileStage(next);
+                        }
+                      }}
+                      className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
+                    >
+                      <option value="ALL">Semua Status</option>
+                      <option value="ACTIVE">Active (Open &amp; Pending)</option>
+                      <option value="Open">Open</option>
+                      <option value="Pending">Pending</option>
+                      <option value="Closed">Closed</option>
+                    </select>
                   </div>
 
                   <div>
                     <label
-                      htmlFor="myleads-sort-by"
-                      className="flex items-center gap-1.5 text-[11.5px] font-semibold text-[#4B5563] mb-1"
+                      htmlFor="myleads-source-filter"
+                      className="block text-[11.5px] font-semibold text-[#4B5563] mb-1"
                     >
-                      <ArrowUpDown className="w-3.5 h-3.5 text-[#5B2C91]" />
-                      <span>Urutkan</span>
+                      Source
                     </label>
                     <select
-                      id="myleads-sort-by"
-                      aria-label="Urutkan kartu leads"
-                      value={sortBy}
-                      onChange={(e) => setSortBy(e.target.value as LeadSortBy)}
-                      className="w-full h-[36px] px-2.5 rounded-lg border border-[#D1D5DB] bg-white text-[13px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
+                      id="myleads-source-filter"
+                      value={sourceFilter}
+                      onChange={(e) => setSourceFilter(e.target.value)}
+                      className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
                     >
-                      <option value="priority">Prioritas (Muamalat Prioritas &amp; Tenggat)</option>
-                      <option value="date-desc">Tanggal Terbaru → Terlama</option>
-                      <option value="date-asc">Tanggal Terlama → Terbaru</option>
-                      <option value="due-asc">Tenggat Terdekat (Due Date)</option>
+                      <option value="ALL">Semua Source</option>
+                      {knownSources.map((src) => (
+                        <option key={src} value={src}>
+                          {src}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="myleads-channel-filter"
+                      className="block text-[11.5px] font-semibold text-[#4B5563] mb-1"
+                    >
+                      Channel
+                    </label>
+                    <select
+                      id="myleads-channel-filter"
+                      value={channelFilter}
+                      onChange={(e) => setChannelFilter(e.target.value)}
+                      className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
+                    >
+                      <option value="ALL">Semua Channel</option>
+                      <option value="KEBUN">Kebun</option>
+                      <option value="NON_KEBUN">Non Kebun</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="myleads-groupby-filter"
+                      className="block text-[11.5px] font-semibold text-[#4B5563] mb-1"
+                    >
+                      Group By
+                    </label>
+                    <select
+                      id="myleads-groupby-filter"
+                      value={groupBy}
+                      onChange={(e) => setGroupBy(e.target.value as GroupByKey)}
+                      className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
+                    >
+                      <option value="none">Tahap Kanban</option>
+                      <option value="channel">Channel</option>
+                      <option value="source">Source Lead</option>
+                      <option value="leadsType">Jenis Leads (Leads Type)</option>
+                      <option value="segment">Segment</option>
+                      <option value="product">Produk</option>
                     </select>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label htmlFor="myleads-status-filter" className="block text-[11.5px] font-semibold text-[#4B5563] mb-1">
-                        Status
-                      </label>
-                      <select
-                        id="myleads-status-filter"
-                        value={statusFilter}
-                        onChange={(e) => {
-                          const next = e.target.value;
-                          setStatusFilter(next);
-                          if (next === 'Open' || next === 'Pending' || next === 'Closed') {
-                            setMobileStage(next);
-                          }
-                        }}
-                        className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
-                      >
-                        <option value="ALL">Semua Status</option>
-                        <option value="ACTIVE">Active (Open &amp; Pending)</option>
-                        <option value="Open">Open</option>
-                        <option value="Pending">Pending</option>
-                        <option value="Closed">Closed</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label htmlFor="myleads-source-filter" className="block text-[11.5px] font-semibold text-[#4B5563] mb-1">
-                        Source
-                      </label>
-                      <select
-                        id="myleads-source-filter"
-                        value={sourceFilter}
-                        onChange={(e) => setSourceFilter(e.target.value)}
-                        className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
-                      >
-                        <option value="ALL">Semua Source</option>
-                        {knownSources.map((src) => (
-                          <option key={src} value={src}>
-                            {src}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label htmlFor="myleads-channel-filter" className="block text-[11.5px] font-semibold text-[#4B5563] mb-1">Channel</label>
-                      <select id="myleads-channel-filter" value={channelFilter} onChange={e=>setChannelFilter(e.target.value)} className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"><option value="ALL">Semua Channel</option><option value="KEBUN">Kebun</option><option value="NON_KEBUN">Non Kebun</option></select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label htmlFor="myleads-groupby-filter" className="block text-[11.5px] font-semibold text-[#4B5563] mb-1">
-                        Group By
-                      </label>
-                      <select
-                        id="myleads-groupby-filter"
-                        value={groupBy}
-                        onChange={(e) => setGroupBy(e.target.value as GroupByKey)}
-                        className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
-                      >
-                        <option value="none">Tahap Kanban</option>
-                        <option value="channel">Channel</option><option value="source">Source Lead</option><option value="leadsType">Jenis Leads (Leads Type)</option>
-                        <option value="segment">Segment</option>
-                        <option value="product">Produk</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label htmlFor="myleads-col-order" className="block text-[11.5px] font-semibold text-[#4B5563] mb-1">
-                        Urutan Kolom
-                      </label>
-                      <select
-                        id="myleads-col-order"
-                        value={columnOrder}
-                        onChange={(e) => {
-                          const next = e.target.value as ColumnOrderMode;
-                          setColumnOrder(next);
-                          if (mobileStage !== 'Closed') {
-                            setMobileStage(next === 'open-first' ? 'Open' : 'Pending');
-                          }
-                        }}
-                        className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
-                      >
-                        <option value="open-first">Open · Pending · Closed</option>
-                        <option value="pending-first">Pending · Open · Closed</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="pt-2.5 border-t border-[#F3F4F6] flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      disabled={!hasActiveFilters}
-                      onClick={handleResetFilters}
-                      className="h-[34px] px-3 rounded-lg text-[12.5px] font-semibold text-[#DC2626] hover:bg-[#FEF2F2] disabled:opacity-40 inline-flex items-center gap-1.5 transition-colors"
+                  <div>
+                    <label
+                      htmlFor="myleads-col-order"
+                      className="block text-[11.5px] font-semibold text-[#4B5563] mb-1"
                     >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Reset</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFilterPanelOpen(false)}
-                      className="h-[34px] px-4 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[12.5px] font-semibold transition-colors"
+                      Urutan Kolom
+                    </label>
+                    <select
+                      id="myleads-col-order"
+                      value={columnOrder}
+                      onChange={(e) => {
+                        const next = e.target.value as ColumnOrderMode;
+                        setColumnOrder(next);
+                        if (mobileStage !== 'Closed') {
+                          setMobileStage(next === 'open-first' ? 'Open' : 'Pending');
+                        }
+                      }}
+                      className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
                     >
-                      Terapkan
-                    </button>
+                      <option value="open-first">Open · Pending · Closed</option>
+                      <option value="pending-first">Pending · Open · Closed</option>
+                    </select>
                   </div>
                 </div>
-              )}
-            </div>
-          </div>
-        </div>
 
-        {datePreset === 'custom' && (
-          <div className="bg-white border border-[#E5E7EB] rounded-lg px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
-                <label htmlFor="myleads-date-from" className="text-[11.5px] font-semibold text-[#6B7280] shrink-0">
-                  Dari
-                </label>
-                <input
-                  id="myleads-date-from"
-                  type="date"
-                  aria-label="Filter tanggal mulai"
-                  value={startDate}
-                  onChange={(e) => handleChangeStartDate(e.target.value)}
-                  className="w-full sm:w-[146px] min-h-[40px] lg:min-h-0 lg:h-[34px] px-2.5 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
-                />
+                <div className="pt-2.5 border-t border-[#F3F4F6] flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={!hasActiveFilters}
+                    onClick={handleResetFilters}
+                    className="h-[34px] px-3 rounded-lg text-[12.5px] font-semibold text-[#DC2626] hover:bg-[#FEF2F2] disabled:opacity-40 inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilterPanelOpen(false)}
+                    className="h-[34px] px-4 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[12.5px] font-semibold transition-colors"
+                  >
+                    Terapkan
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
-                <label htmlFor="myleads-date-to" className="text-[11.5px] font-semibold text-[#6B7280] shrink-0">
-                  Sampai
-                </label>
-                <input
-                  id="myleads-date-to"
-                  type="date"
-                  aria-label="Filter tanggal selesai"
-                  value={endDate}
-                  onChange={(e) => handleChangeEndDate(e.target.value)}
-                  className="w-full sm:w-[146px] min-h-[40px] lg:min-h-0 lg:h-[34px] px-2.5 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"
-                />
-              </div>
-            </div>
+            )}
+          </div>
+
+          {hasActiveFilters && (
             <button
               type="button"
-              onClick={() => handleSelectDatePreset('all')}
-              className="self-start sm:self-auto text-[12px] font-semibold text-[#5B2C91] hover:underline"
+              onClick={handleResetFilters}
+              className="h-[38px] px-2.5 rounded-lg border border-[#FECACA] bg-white text-[12px] font-semibold text-[#DC2626] hover:bg-[#FEF2F2] inline-flex items-center justify-center gap-1 shrink-0 transition-colors"
             >
-              Reset tanggal
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset</span>
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      <div className="border-b border-[#E5E7EB] flex items-center justify-between gap-3 min-w-0">
+      {/* Desktop Active Multi-Select Bar (Mobile uses compact hint directly below Row 1) */}
+      {mode === 'my' && selectionMode && (
+        <div className="hidden lg:flex rounded-xl border border-[#DDD6FE] bg-[#FAF8FD] px-3.5 py-2.5 flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckSquare className="w-4 h-4 text-[#5B2C91] shrink-0" />
+            <div className="text-[12.5px] text-[#3B1A66] font-semibold">
+              Mode Follow Up Banyak ·{' '}
+              <span className="tabular-nums">{selectedLeadIds.length}</span> lead dipilih
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={selectedLeadIds.length === 0}
+              onClick={() => {
+                setActivityCustomerId(undefined);
+                setActivityOpen(true);
+              }}
+              className="h-[34px] px-3.5 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] disabled:opacity-50 text-white text-[12px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <span>Catat Follow Up ({selectedLeadIds.length})</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
+            <button
+              type="button"
+              onClick={exitSelectionMode}
+              className="h-[34px] px-3 rounded-lg border border-[#D1D5DB] bg-white hover:bg-[#F9FAFB] text-[#374151] text-[12px] font-semibold inline-flex items-center gap-1 transition-colors"
+            >
+              <X className="w-3.5 h-3.5 shrink-0" />
+              <span>Batal</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Desktop Quick Filter Tablist (Mobile uses Row 2 dropdown) */}
+      <div className="hidden lg:flex border-b border-[#E5E7EB] items-center justify-between gap-3 min-w-0">
         <div
           role="tablist"
           aria-label="Filter cepat leads"
-          className="flex flex-nowrap lg:flex-wrap items-center gap-x-3 sm:gap-x-5 lg:gap-x-6 overflow-x-auto lg:overflow-visible whitespace-nowrap -mb-px [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-w-0 flex-1"
+          className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-x-5 lg:gap-x-6 pb-2 sm:pb-0 -mb-px min-w-0 flex-1"
         >
           {(
             [
               { key: 'all', label: 'Semua', count: quickFilterCounts.all, isDanger: false },
-              { key: 'follow-up', label: 'Perlu follow up', count: quickFilterCounts.followUp, isDanger: false },
+              {
+                key: 'follow-up',
+                label: 'Perlu follow up',
+                count: quickFilterCounts.followUp,
+                isDanger: false,
+              },
               { key: 'overdue', label: 'Overdue', count: quickFilterCounts.overdue, isDanger: true },
-              { key: 'priority', label: 'Prioritas', count: quickFilterCounts.priority, isDanger: false },
+              {
+                key: 'priority',
+                label: 'Prioritas',
+                count: quickFilterCounts.priority,
+                isDanger: false,
+              },
             ] as const
           ).map((tab) => {
             const active = quickFilter === tab.key;
@@ -1187,19 +1581,19 @@ export function MyLeadsPage({
                 role="tab"
                 aria-selected={active}
                 onClick={() => handleSelectQuickFilter(tab.key)}
-                className={`min-h-[42px] lg:min-h-0 lg:py-2.5 px-0.5 border-b-2 text-[12.5px] sm:text-[13px] inline-flex items-center gap-1 sm:gap-1.5 shrink-0 transition-colors tabular-nums whitespace-nowrap ${
+                className={`min-h-[38px] sm:min-h-0 sm:py-2.5 px-2.5 sm:px-0.5 rounded-lg sm:rounded-none border sm:border-0 sm:border-b-2 text-[12px] sm:text-[13px] inline-flex items-center justify-between sm:justify-start gap-1.5 transition-colors tabular-nums ${
                   active
                     ? tab.isDanger
-                      ? 'border-[#DC2626] text-[#DC2626] font-semibold'
-                      : 'border-[#5B2C91] text-[#111827] font-semibold'
+                      ? 'bg-[#FEF2F2] sm:bg-transparent border-[#DC2626] text-[#DC2626] font-semibold'
+                      : 'bg-[#FAF8FD] sm:bg-transparent border-[#5B2C91] text-[#111827] font-semibold'
                     : tab.isDanger
-                    ? 'border-transparent text-[#DC2626] hover:border-[#FECACA] font-medium'
-                    : 'border-transparent text-[#6B7280] hover:text-[#111827] font-medium'
+                    ? 'bg-white sm:bg-transparent border-[#E5E7EB] sm:border-transparent text-[#DC2626] hover:border-[#FECACA] font-medium'
+                    : 'bg-white sm:bg-transparent border-[#E5E7EB] sm:border-transparent text-[#6B7280] hover:text-[#111827] font-medium'
                 }`}
               >
-                <span>{tab.label}</span>
+                <span className="truncate">{tab.label}</span>
                 <span
-                  className={`text-[12px] font-semibold ${
+                  className={`text-[11.5px] sm:text-[12px] font-semibold shrink-0 ${
                     tab.isDanger
                       ? 'text-[#DC2626]'
                       : active
@@ -1213,22 +1607,37 @@ export function MyLeadsPage({
             );
           })}
         </div>
-
-        {hasActiveFilters && (
-          <button
-            type="button"
-            onClick={handleResetFilters}
-            className="hidden lg:inline-flex items-center gap-1 text-[12px] font-medium text-[#6B7280] hover:text-[#DC2626] pb-1.5 shrink-0 transition-colors"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Reset</span>
-          </button>
-        )}
       </div>
 
-      {loading ? (
-        <div className="bg-white border border-[#E5E7EB] rounded-xl p-10 text-center text-[13px] text-[#6B7280]">
-          Memuat papan Kanban leads...
+      {!isBoardLoading && summaryStats.total === 0 && hasActiveFilters ? (
+        <div
+          data-testid="empty-filter-state"
+          className="bg-white border border-[#E5E7EB] rounded-xl px-5 py-12 text-center space-y-3.5"
+        >
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#F4EFFB] text-[#5B2C91]">
+            <Search className="h-5 w-5" />
+          </div>
+          <div className="max-w-md mx-auto space-y-1">
+            <h2 className="text-[14.5px] font-bold text-[#111827]">
+              {searchQuery.trim()
+                ? `Tidak ada lead yang cocok dengan "${searchQuery.trim()}"`
+                : 'Tidak ada lead sesuai filter aktif'}
+            </h2>
+            <p className="text-[12.5px] text-[#6B7280] leading-relaxed">
+              Coba ubah kata kunci pencarian atau reset seluruh filter untuk menampilkan kembali
+              semua leads Anda.
+            </p>
+          </div>
+          <div className="pt-1 flex items-center justify-center">
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] px-5 text-[13px] font-semibold text-white transition-colors"
+            >
+              <RotateCcw className="w-4 h-4 shrink-0" />
+              <span>Reset Filter</span>
+            </button>
+          </div>
         </div>
       ) : (
         <>
@@ -1241,13 +1650,15 @@ export function MyLeadsPage({
                   className={`min-w-0 flex flex-col border rounded-xl overflow-hidden ${meta.columnClass}`}
                 >
                   {renderColumnHeader(stage)}
-                  <div className="p-3.5 flex-1">{renderColumnBody(stage)}</div>
+                  <div className="p-3.5 flex-1">
+                    {renderColumnBody(stage)}
+                  </div>
                 </section>
               );
             })}
           </div>
 
-          <div className="lg:hidden space-y-3 pb-20">
+          <div className="lg:hidden space-y-3 pb-36">
             <div
               role="tablist"
               aria-label="Tahap leads"
@@ -1256,7 +1667,11 @@ export function MyLeadsPage({
               {orderedStages.map((stage) => {
                 const isActive = mobileStage === stage;
                 const meta = STAGE_META[stage];
+                const colItems = columns[stage]?.items || [];
                 const count = columns[stage]?.count ?? 0;
+                const selectedInStage = selectionMode
+                  ? colItems.filter((item) => selectedLeadIds.includes(item.leadId)).length
+                  : 0;
                 return (
                   <button
                     key={stage}
@@ -1264,20 +1679,20 @@ export function MyLeadsPage({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => setMobileStage(stage)}
-                    className={`min-h-[40px] px-1 rounded-lg flex items-center justify-center gap-0.5 text-[11px] transition-all ${
+                    className={`min-h-[40px] px-1.5 rounded-lg flex items-center justify-center gap-1 text-[12px] whitespace-nowrap transition-all ${
                       isActive
                         ? 'bg-white text-[#111827] font-bold shadow-sm'
                         : 'text-[#6B7280] font-medium hover:text-[#111827]'
                     }`}
                   >
                     <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${meta.dotClass}`} />
-                    <span className="truncate">{meta.label}</span>
+                    <span>{meta.label}</span>
                     <span
                       className={`px-1.5 py-0.5 rounded-full text-[10.5px] font-bold tabular-nums shrink-0 ${
                         isActive ? meta.counterClass : 'bg-black/[0.06] text-[#4B5563]'
                       }`}
                     >
-                      <FollowUpProgress done={columns[stage]?.followedUpCount} total={count} date={board.asOfDate} />
+                      {selectionMode ? `${selectedInStage}/${count}` : count}
                     </span>
                   </button>
                 );
@@ -1289,7 +1704,36 @@ export function MyLeadsPage({
         </>
       )}
 
-      {mode === 'my' && (
+      {/* Mobile Floating Shortcut Bar to Jump to Selected Leads (360px-412px) */}
+      {mode === 'my' && selectionMode && selectedLeadIds.length > 0 && (
+        <div
+          role="region"
+          aria-label="Pintasan lead terpilih"
+          className="lg:hidden fixed inset-x-3 bottom-[72px] z-30 rounded-xl border border-[#DDD6FE] bg-white/95 backdrop-blur px-2.5 py-2 shadow-[0_8px_24px_rgba(45,18,77,0.2)] flex items-center justify-between gap-2"
+        >
+          <button
+            type="button"
+            onClick={jumpToSelectedLead}
+            className="min-h-[38px] flex-1 min-w-0 px-2.5 rounded-lg border border-[#DDD6FE] bg-[#FAF8FD] text-[#5B2C91] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all"
+          >
+            <Crosshair className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Ke Terpilih ({selectedLeadIds.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActivityCustomerId(undefined);
+              setActivityOpen(true);
+            }}
+            className="min-h-[38px] px-3.5 rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] text-white text-[12px] font-semibold inline-flex items-center justify-center gap-1 shrink-0 transition-colors"
+          >
+            <span>Follow Up</span>
+            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+          </button>
+        </div>
+      )}
+
+      {mode === 'my' && !selectionMode && (
         <button
           type="button"
           onClick={onNewLead}
@@ -1400,7 +1844,7 @@ export function MyLeadsPage({
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label htmlFor="myleads-groupby-filter-mobile" className="block text-[12px] font-semibold text-[#4B5563] mb-1.5">
-                    Group By
+                    Tampilan / Group By
                   </label>
                   <select
                     id="myleads-groupby-filter-mobile"

@@ -1,5 +1,5 @@
 import { AvatarPhoto } from '../components/AvatarPhoto';
-import { BatchActivityModal } from '../components/BatchActivityModal';
+import { BatchActivityModal, InitialVisitLocation } from '../components/BatchActivityModal';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -60,6 +60,7 @@ interface LeadDetailPageProps {
 
 export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }: LeadDetailPageProps) {
   const [activityOpen,setActivityOpen]=useState(false);
+  const [visitLocation, setVisitLocation] = useState<InitialVisitLocation | null>(null);
   const [lead, setLead] = useState<Lead | null>(null);
   const mediaRefresh = useRef(new Map<string, number>());
   const [canEdit, setCanEdit] = useState(false);
@@ -111,6 +112,56 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
     load().catch(reportApiError);
     api.master().then(setMaster).catch(reportApiError);
   }, [leadId]);
+
+  useEffect(() => {
+    if (!activityOpen || typeof navigator === 'undefined' || !navigator.geolocation) return;
+    let active = true;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (!active) return;
+        const { latitude, longitude, accuracy } = pos.coords;
+        if (
+          !Number.isFinite(latitude) ||
+          !Number.isFinite(longitude) ||
+          Math.abs(latitude) > 90 ||
+          Math.abs(longitude) > 180
+        ) {
+          return;
+        }
+        const safeAccuracy =
+          typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy > 0
+            ? accuracy
+            : null;
+        setVisitLocation({
+          latitude,
+          longitude,
+          accuracy: safeAccuracy,
+          locationName: 'Lokasi Visit Terverifikasi',
+        });
+        api
+          .reverseGeocode(latitude, longitude)
+          .then((res) => {
+            if (!active) return;
+            setVisitLocation((prev) =>
+              prev && prev.latitude === latitude && prev.longitude === longitude
+                ? {
+                    latitude,
+                    longitude,
+                    accuracy: prev.accuracy,
+                    locationName: sanitizeVisitLocation(res.displayName),
+                  }
+                : prev
+            );
+          })
+          .catch(() => {});
+      },
+      () => {},
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+    return () => {
+      active = false;
+    };
+  }, [activityOpen]);
 
   useEffect(() => {
     if (!reassignModalOpen) return;
@@ -248,7 +299,21 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
 
   return (
     <div className="space-y-4">
-      {activityOpen && <BatchActivityModal initialIds={[leadId]} onClose={()=>setActivityOpen(false)} onSaved={()=>{setActivityOpen(false);load().catch(reportApiError);onUpdated?.();}} />}
+      {activityOpen && (
+        <BatchActivityModal
+          initialIds={[leadId]}
+          rmName={user?.name || lead.ownerName || user?.salesAccount || lead.ownerNik}
+          customerLabel={lead.clientName}
+          workSchedule={user?.workSchedule}
+          initialLocation={visitLocation}
+          onClose={() => setActivityOpen(false)}
+          onSaved={() => {
+            setActivityOpen(false);
+            load().catch(reportApiError);
+            onUpdated?.();
+          }}
+        />
+      )}
       {editOpen && <div className="fixed inset-0 z-[110] flex items-center justify-center bg-[#111827]/45 p-3 sm:p-5" role="dialog" aria-modal="true" aria-labelledby="edit-lead-title"><form onSubmit={saveEdit} className="max-h-[94dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-xl"><header className="sticky top-0 flex items-center justify-between border-b border-[#E5E7EB] bg-white px-5 py-4"><div><h2 id="edit-lead-title" className="text-[15px] font-semibold text-[#111827]">Edit detail lead</h2><p className="mt-1 text-[11px] text-[#6B7280]">Data nasabah yang diubah berlaku untuk semua lead nasabah ini.</p></div><button type="button" onClick={() => setEditOpen(false)} className="rounded-lg p-2 text-[#6B7280] hover:bg-[#F3F4F6]" aria-label="Tutup">×</button></header><div className="grid gap-4 p-5 sm:grid-cols-2">{([['Nomor referensi','referenceNo'],['Nama nasabah','clientName']] as const).map(([label,key]) => <label key={key} className="text-[11.5px] font-semibold text-[#374151]">{label}<input required value={editForm[key]} onChange={e => setEditForm(s => ({...s,[key]:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label>)}<label className="text-[11.5px] font-semibold text-[#374151]">Kategori nasabah<select required value={editForm.customerCategoryId} onChange={e => setEditForm(s => ({...s,customerCategoryId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.customerCategories?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Channel<select required value={editForm.channelId} onChange={e => setEditForm(s => ({...s,channelId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.leadChannels?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Segmen<select required value={editForm.segmentId} onChange={e => setEditForm(s => ({...s,segmentId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.segmentItems?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Produk<select required value={editForm.productId} onChange={e => setEditForm(s => ({...s,productId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.productItems?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Estimasi nominal<input type="number" min="0" required value={editForm.amount} onChange={e => setEditForm(s => ({...s,amount:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label><label className="text-[11.5px] font-semibold text-[#374151]">Mata uang<input maxLength={3} required value={editForm.currencyCode} onChange={e => setEditForm(s => ({...s,currencyCode:e.target.value.toUpperCase()}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label><label className="text-[11.5px] font-semibold text-[#374151] sm:col-span-2">Catatan<textarea rows={3} value={editForm.remarks} onChange={e => setEditForm(s => ({...s,remarks:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label></div><footer className="sticky bottom-0 flex justify-end gap-2 border-t border-[#E5E7EB] bg-white px-5 py-3"><button type="button" onClick={()=>setEditOpen(false)} className="rounded-lg border border-[#D1D5DB] px-4 py-2 text-[12px] font-semibold text-[#374151]">Batal</button><button disabled={editBusy} className="rounded-lg bg-[#5B2C91] px-4 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{editBusy?'Menyimpan…':'Simpan perubahan'}</button></footer></form></div>}
       <div className="text-sm text-gray-600">Channel: {lead.channel || 'Non Kebun'} · Source Lead: {lead.source || 'Belum ditentukan'}</div>
       {/* Top Action Row */}
