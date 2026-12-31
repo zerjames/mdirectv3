@@ -154,12 +154,16 @@ SELECT
     (sc.code = 'CLOSED_WON') AS is_closed_won,
     l.channel_id, ch.name AS channel, ch.code AS channel_code, l.source_lead_id, src.name AS source, src.code AS source_code,
     c.avatar_object_key AS customer_avatar_object_key,
-    l.created_by
+    l.created_by,
+    pg.id AS product_group_id,
+    pg.code AS product_group_code,
+    pg.name AS product_group
 FROM leads l
 JOIN customers c ON c.id = l.customer_id
 JOIN customer_categories cc ON cc.id = c.customer_category_id
 JOIN segments seg ON seg.id = l.segment_id
 JOIN products p ON p.id = l.product_id
+LEFT JOIN product_groups pg ON pg.id = p.product_group_id
 JOIN organization_units ou ON ou.id = l.organization_unit_id
 JOIN lead_types lt ON lt.id = l.lead_type_id
 JOIN lead_channels ch ON ch.id=l.channel_id

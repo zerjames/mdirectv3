@@ -87,7 +87,19 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [editBusy, setEditBusy] = useState(false);
-  const [editForm, setEditForm] = useState({ referenceNo: '', clientName: '', customerCategoryId: '', segmentId: '', productId: '', channelId: '', amount: '', currencyCode: 'IDR', remarks: '' });
+  const [editError, setEditError] = useState('');
+  const [editForm, setEditForm] = useState({
+    referenceNo: '',
+    clientName: '',
+    customerCategoryId: '',
+    segmentId: '',
+    productGroupId: '',
+    productId: '',
+    channelId: '',
+    amount: '',
+    currencyCode: 'IDR',
+    remarks: '',
+  });
   const [commentText, setCommentText] = useState('');
   const [sendingComment, setSendingComment] = useState(false);
 
@@ -208,18 +220,73 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
 
   function openEdit() {
     if (!lead) return;
-    setEditForm({ referenceNo: lead.referenceNo, clientName: lead.clientName, customerCategoryId: lead.customerCategoryId || master.customerCategories?.find(x => x.name === lead.customerCategory)?.id || '', segmentId: lead.segmentId || master.segmentItems?.find(x => x.name === lead.segment)?.id || '', productId: lead.productId || master.productItems?.find(x => x.name === lead.product)?.id || '', channelId: lead.channelId || '', amount: String(lead.amount ?? 0), currencyCode: lead.currencyCode || 'IDR', remarks: lead.remarks || '' });
-    setFeedback(null); setEditOpen(true);
+    const matchedProduct =
+      master.productItems?.find((x) => x.id === lead.productId) ||
+      master.productItems?.find((x) => x.name === lead.product);
+    const matchedChannel =
+      master.leadChannels?.find((x) => x.id === lead.channelId) ||
+      master.leadChannels?.find(
+        (x) =>
+          (lead.channelCode && x.code === lead.channelCode) ||
+          (lead.channel && x.name === lead.channel)
+      ) ||
+      master.leadChannels?.[0];
+    setEditForm({
+      referenceNo: lead.referenceNo,
+      clientName: lead.clientName,
+      customerCategoryId:
+        lead.customerCategoryId ||
+        master.customerCategories?.find((x) => x.name === lead.customerCategory)?.id ||
+        '',
+      segmentId:
+        lead.segmentId || master.segmentItems?.find((x) => x.name === lead.segment)?.id || '',
+      productGroupId: lead.productGroupId || matchedProduct?.productGroupId || '',
+      productId: matchedProduct?.id || '',
+      channelId: matchedChannel?.id || lead.channelId || '',
+      amount: String(lead.amount ?? 0),
+      currencyCode: lead.currencyCode || 'IDR',
+      remarks: lead.remarks || '',
+    });
+    setEditError('');
+    setFeedback(null);
+    setEditOpen(true);
   }
   async function saveEdit(e: React.FormEvent) {
-    e.preventDefault(); if (!lead || editBusy) return;
-    setEditBusy(true); setFeedback(null);
+    e.preventDefault();
+    if (!lead || editBusy) return;
+    if (!editForm.channelId) {
+      setEditError('Silakan pilih Channel terlebih dahulu.');
+      return;
+    }
+    if (!editForm.productId) {
+      setEditError('Silakan pilih Produk Detail terlebih dahulu.');
+      return;
+    }
+    setEditBusy(true);
+    setEditError('');
+    setFeedback(null);
     try {
-      await api.updateLead(leadId, { ...editForm, amount: Number(editForm.amount), leadTypeId: lead.leadTypeCode || 'OWN_LEAD' });
-      setEditOpen(false); await load(); onUpdated?.();
+      await api.updateLead(leadId, {
+        referenceNo: editForm.referenceNo,
+        clientName: editForm.clientName,
+        customerCategoryId: editForm.customerCategoryId,
+        segmentId: editForm.segmentId,
+        productId: editForm.productId,
+        channelId: editForm.channelId,
+        amount: Number(editForm.amount),
+        currencyCode: editForm.currencyCode,
+        remarks: editForm.remarks,
+        leadTypeId: lead.leadTypeCode || 'OWN_LEAD',
+      });
+      setEditOpen(false);
+      await load();
+      onUpdated?.();
       setFeedback({ type: 'success', text: 'Detail lead berhasil diperbarui.' });
-    } catch (err) { setFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Gagal menyimpan perubahan.' }); }
-    finally { setEditBusy(false); }
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Gagal menyimpan perubahan.');
+    } finally {
+      setEditBusy(false);
+    }
   }
 
   function refreshExpiredPhoto(url: string) {
@@ -296,6 +363,18 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
 
   const agingDays = getAgingDays(lead.createdAt);
   const selectableRms = rmOptions.filter((rm) => rm.userId !== lead.ownerUserId);
+  const displayChannel = lead.channel?.trim() || '-';
+  const displayProductGroup = lead.productGroup?.trim() || lead.product?.trim() || '-';
+  const displayProductDetail = lead.productGroup?.trim() ? (lead.product?.trim() || '-') : '-';
+  const productGroups = master.productGroups || [];
+  const allProductItems = master.productItems || [];
+  const filteredProductDetails = editForm.productGroupId
+    ? allProductItems.filter((item) => item.productGroupId === editForm.productGroupId)
+    : [];
+  const legacyCurrentProduct =
+    !editForm.productGroupId && editForm.productId
+      ? allProductItems.find((item) => item.id === editForm.productId && !item.productGroupId)
+      : undefined;
 
   return (
     <div className="space-y-4">
@@ -314,8 +393,246 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
           }}
         />
       )}
-      {editOpen && <div className="fixed inset-0 z-[110] flex items-center justify-center bg-[#111827]/45 p-3 sm:p-5" role="dialog" aria-modal="true" aria-labelledby="edit-lead-title"><form onSubmit={saveEdit} className="max-h-[94dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-xl"><header className="sticky top-0 flex items-center justify-between border-b border-[#E5E7EB] bg-white px-5 py-4"><div><h2 id="edit-lead-title" className="text-[15px] font-semibold text-[#111827]">Edit detail lead</h2><p className="mt-1 text-[11px] text-[#6B7280]">Data nasabah yang diubah berlaku untuk semua lead nasabah ini.</p></div><button type="button" onClick={() => setEditOpen(false)} className="rounded-lg p-2 text-[#6B7280] hover:bg-[#F3F4F6]" aria-label="Tutup">×</button></header><div className="grid gap-4 p-5 sm:grid-cols-2">{([['Nomor referensi','referenceNo'],['Nama nasabah','clientName']] as const).map(([label,key]) => <label key={key} className="text-[11.5px] font-semibold text-[#374151]">{label}<input required value={editForm[key]} onChange={e => setEditForm(s => ({...s,[key]:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label>)}<label className="text-[11.5px] font-semibold text-[#374151]">Kategori nasabah<select required value={editForm.customerCategoryId} onChange={e => setEditForm(s => ({...s,customerCategoryId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.customerCategories?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Channel<select required value={editForm.channelId} onChange={e => setEditForm(s => ({...s,channelId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.leadChannels?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Segmen<select required value={editForm.segmentId} onChange={e => setEditForm(s => ({...s,segmentId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.segmentItems?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Produk<select required value={editForm.productId} onChange={e => setEditForm(s => ({...s,productId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.productItems?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Estimasi nominal<input type="number" min="0" required value={editForm.amount} onChange={e => setEditForm(s => ({...s,amount:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label><label className="text-[11.5px] font-semibold text-[#374151]">Mata uang<input maxLength={3} required value={editForm.currencyCode} onChange={e => setEditForm(s => ({...s,currencyCode:e.target.value.toUpperCase()}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label><label className="text-[11.5px] font-semibold text-[#374151] sm:col-span-2">Catatan<textarea rows={3} value={editForm.remarks} onChange={e => setEditForm(s => ({...s,remarks:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label></div><footer className="sticky bottom-0 flex justify-end gap-2 border-t border-[#E5E7EB] bg-white px-5 py-3"><button type="button" onClick={()=>setEditOpen(false)} className="rounded-lg border border-[#D1D5DB] px-4 py-2 text-[12px] font-semibold text-[#374151]">Batal</button><button disabled={editBusy} className="rounded-lg bg-[#5B2C91] px-4 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{editBusy?'Menyimpan…':'Simpan perubahan'}</button></footer></form></div>}
-      <div className="text-sm text-gray-600">Channel: {lead.channel || 'Non Kebun'} · Source Lead: {lead.source || 'Belum ditentukan'}</div>
+      {effectiveCanEdit && editOpen && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-[#111827]/45 p-3 sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-lead-title"
+          onClick={() => {
+            if (!editBusy) setEditOpen(false);
+          }}
+        >
+          <form
+            onSubmit={saveEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[94dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-xl"
+          >
+            <header className="sticky top-0 flex items-center justify-between border-b border-[#E5E7EB] bg-white px-5 py-4">
+              <div className="min-w-0 pr-2">
+                <h2 id="edit-lead-title" className="text-[15px] font-semibold text-[#111827]">
+                  Edit detail lead
+                </h2>
+                <p className="mt-1 text-[11px] text-[#6B7280]">
+                  Data nasabah yang diubah berlaku untuk semua lead nasabah ini.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditOpen(false)}
+                disabled={editBusy}
+                className="rounded-lg p-2 text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] disabled:opacity-50 shrink-0"
+                aria-label="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </header>
+            <div className="p-5 space-y-4">
+              {editError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-lg border bg-red-50 border-red-200 text-red-700 text-[12px] font-medium"
+                >
+                  {editError}
+                </div>
+              )}
+              <div className="grid gap-4 sm:grid-cols-2">
+                {(
+                  [
+                    ['Nomor referensi', 'referenceNo'],
+                    ['Nama nasabah', 'clientName'],
+                  ] as const
+                ).map(([label, key]) => (
+                  <label key={key} className="text-[11.5px] font-semibold text-[#374151] min-w-0">
+                    {label}
+                    <input
+                      required
+                      value={editForm[key]}
+                      onChange={(e) => setEditForm((s) => ({ ...s, [key]: e.target.value }))}
+                      className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal focus:border-[#5B2C91] focus:outline-none"
+                    />
+                  </label>
+                ))}
+                <label className="text-[11.5px] font-semibold text-[#374151] min-w-0">
+                  Kategori nasabah
+                  <select
+                    required
+                    value={editForm.customerCategoryId}
+                    onChange={(e) =>
+                      setEditForm((s) => ({ ...s, customerCategoryId: e.target.value }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal focus:border-[#5B2C91] focus:outline-none"
+                  >
+                    <option value="">-- Pilih Kategori Nasabah --</option>
+                    {master.customerCategories?.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-[11.5px] font-semibold text-[#374151] min-w-0">
+                  Channel
+                  <select
+                    required
+                    value={editForm.channelId}
+                    onChange={(e) => setEditForm((s) => ({ ...s, channelId: e.target.value }))}
+                    className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal focus:border-[#5B2C91] focus:outline-none"
+                  >
+                    <option value="">-- Pilih Channel --</option>
+                    {master.leadChannels?.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-[11.5px] font-semibold text-[#374151] min-w-0 sm:col-span-2">
+                  Segmen
+                  <select
+                    required
+                    value={editForm.segmentId}
+                    onChange={(e) => setEditForm((s) => ({ ...s, segmentId: e.target.value }))}
+                    className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal focus:border-[#5B2C91] focus:outline-none"
+                  >
+                    <option value="">-- Pilih Segmen --</option>
+                    {master.segmentItems?.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-[11.5px] font-semibold text-[#374151] min-w-0">
+                  Product
+                  <select
+                    value={editForm.productGroupId}
+                    onChange={(e) => {
+                      const nextGroupId = e.target.value;
+                      setEditForm((s) => {
+                        const stillValid = allProductItems.some(
+                          (item) => item.id === s.productId && item.productGroupId === nextGroupId
+                        );
+                        return {
+                          ...s,
+                          productGroupId: nextGroupId,
+                          productId: stillValid ? s.productId : '',
+                        };
+                      });
+                    }}
+                    className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal focus:border-[#5B2C91] focus:outline-none"
+                  >
+                    <option value="">-- Pilih Product --</option>
+                    {productGroups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-[11.5px] font-semibold text-[#374151] min-w-0">
+                  Produk Detail
+                  <select
+                    required
+                    value={editForm.productId}
+                    onChange={(e) => {
+                      const nextProductId = e.target.value;
+                      const picked = allProductItems.find((item) => item.id === nextProductId);
+                      setEditForm((s) => ({
+                        ...s,
+                        productId: nextProductId,
+                        productGroupId: picked?.productGroupId || s.productGroupId,
+                      }));
+                    }}
+                    className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal focus:border-[#5B2C91] focus:outline-none"
+                  >
+                    <option value="">-- Pilih Produk Detail --</option>
+                    {editForm.productGroupId ? (
+                      filteredProductDetails.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.name}
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        {legacyCurrentProduct && (
+                          <option value={legacyCurrentProduct.id}>
+                            {legacyCurrentProduct.name}
+                          </option>
+                        )}
+                        {productGroups.map((g) => {
+                          const groupProducts = allProductItems.filter(
+                            (item) => item.productGroupId === g.id
+                          );
+                          if (groupProducts.length === 0) return null;
+                          return (
+                            <optgroup key={g.id} label={g.name}>
+                              {groupProducts.map((x) => (
+                                <option key={x.id} value={x.id}>
+                                  {x.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          );
+                        })}
+                      </>
+                    )}
+                  </select>
+                </label>
+                <label className="text-[11.5px] font-semibold text-[#374151] min-w-0">
+                  Estimasi nominal
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={editForm.amount}
+                    onChange={(e) => setEditForm((s) => ({ ...s, amount: e.target.value }))}
+                    className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal focus:border-[#5B2C91] focus:outline-none"
+                  />
+                </label>
+                <label className="text-[11.5px] font-semibold text-[#374151] min-w-0">
+                  Mata uang
+                  <input
+                    maxLength={3}
+                    required
+                    value={editForm.currencyCode}
+                    onChange={(e) =>
+                      setEditForm((s) => ({ ...s, currencyCode: e.target.value.toUpperCase() }))
+                    }
+                    className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal focus:border-[#5B2C91] focus:outline-none"
+                  />
+                </label>
+                <label className="text-[11.5px] font-semibold text-[#374151] sm:col-span-2">
+                  Catatan
+                  <textarea
+                    rows={3}
+                    value={editForm.remarks}
+                    onChange={(e) => setEditForm((s) => ({ ...s, remarks: e.target.value }))}
+                    className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal focus:border-[#5B2C91] focus:outline-none"
+                  />
+                </label>
+              </div>
+            </div>
+            <footer className="sticky bottom-0 flex justify-end gap-2 border-t border-[#E5E7EB] bg-white px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setEditOpen(false)}
+                disabled={editBusy}
+                className="rounded-lg border border-[#D1D5DB] px-4 py-2 text-[12px] font-semibold text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={editBusy}
+                className="rounded-lg bg-[#5B2C91] hover:bg-[#4A1E7A] px-4 py-2 text-[12px] font-semibold text-white disabled:opacity-50"
+              >
+                {editBusy ? 'Menyimpan...' : 'Simpan perubahan'}
+              </button>
+            </footer>
+          </form>
+        </div>
+      )}
       {/* Top Action Row */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -356,6 +673,34 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
           </span>
         </div>
       </div>
+
+      {feedback && (
+        <div
+          role="status"
+          className={`rounded-[10px] border px-4 py-3 flex items-start justify-between gap-3 text-[12px] font-medium ${
+            feedback.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            )}
+            <span className="break-words">{feedback.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            aria-label="Tutup notifikasi"
+            className="shrink-0 opacity-75 hover:opacity-100"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {reassignSuccessBanner && (
         <div className="bg-emerald-50 border border-emerald-200 rounded-[10px] px-4 py-3 flex items-start justify-between gap-3 text-[12px] text-emerald-800 font-medium">
@@ -416,41 +761,97 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
                   onUpdated?.();
                 } : undefined} />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
+                <div className="min-w-0">
                   <div className="text-[11px] text-[#6B7280] mb-1">Reference No</div>
-                  <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">
+                  <div
+                    title={lead.referenceNo}
+                    className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151] truncate"
+                  >
                     {lead.referenceNo}
                   </div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-[11px] text-[#6B7280] mb-1">Client Name</div>
-                  <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center font-semibold text-[#111827] truncate">
+                  <div
+                    title={lead.clientName}
+                    className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center font-semibold text-[#111827] truncate"
+                  >
                     {lead.clientName}
                   </div>
                 </div>
-                <div><div className="text-[11px] text-[#6B7280] mb-1">Kategori Nasabah</div><div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">{lead.customerCategory}</div></div>
+                <div className="min-w-0">
+                  <div className="text-[11px] text-[#6B7280] mb-1">Kategori Nasabah</div>
+                  <div
+                    title={lead.customerCategory}
+                    className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151] truncate"
+                  >
+                    {lead.customerCategory}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] text-[#6B7280] mb-1">Channel</div>
+                  <div
+                    title={displayChannel}
+                    className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151] truncate"
+                  >
+                    {displayChannel}
+                  </div>
+                </div>
               </div>
-
             </div>
           </div>
           <div className="bg-white border border-[#E5E7EB] rounded-xl overflow-hidden">
-            <div className="h-[48px] px-4 lg:px-5 border-b border-[#F3F4F6] flex items-center justify-between"><span className="text-[11px] font-bold tracking-wide text-[#111827]">2. PRODUK LEAD</span><span className="text-[11px] text-[#6B7280]">{lead.leadsType}</span></div>
+            <div className="h-[48px] px-4 lg:px-5 border-b border-[#F3F4F6] flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold tracking-wide text-[#111827]">2. PRODUK LEAD</span>
+              <span className="text-[11px] text-[#6B7280] truncate">{lead.leadsType}</span>
+            </div>
             <div className="p-4 lg:p-5 space-y-3.5 text-[13px]">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div><div className="text-[11px] text-[#6B7280] mb-1">Tenggat</div><div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">{formatDateID(lead.dueDate)}</div></div>
-                <div><div className="text-[11px] text-[#6B7280] mb-1">Segment</div><div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">{lead.segment}</div></div>
-                <div><div className="text-[11px] text-[#6B7280] mb-1">Product</div><div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">{lead.product}</div></div>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
+                <div className="min-w-0">
+                  <div className="text-[11px] text-[#6B7280] mb-1">Tenggat</div>
+                  <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151] truncate">
+                    {formatDateID(lead.dueDate)}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] text-[#6B7280] mb-1">Segment</div>
+                  <div
+                    title={lead.segment}
+                    className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151] truncate"
+                  >
+                    {lead.segment}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] text-[#6B7280] mb-1">Product</div>
+                  <div
+                    title={displayProductGroup}
+                    className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151] truncate"
+                  >
+                    {displayProductGroup}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[11px] text-[#6B7280] mb-1">Produk Detail</div>
+                  <div
+                    title={displayProductDetail}
+                    className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151] truncate"
+                  >
+                    {displayProductDetail}
+                  </div>
+                </div>
+                <div className="min-w-0">
                   <div className="text-[11px] text-[#6B7280] mb-1">Amount ({lead.currencyCode || 'IDR'})</div>
-                  <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center font-semibold text-[#111827]">
+                  <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center font-semibold text-[#111827] truncate">
                     {formatIDR(lead.amount, lead.currencyCode)}
                   </div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-[11px] text-[#6B7280] mb-1">Pemilik Lead (RM)</div>
-                  <div className="h-[38px] px-3 rounded-lg bg-[#FAF8FD] border border-[#DDD6FE] flex items-center font-semibold text-[#5B2C91] truncate">
+                  <div
+                    title={lead.ownerName ? `${lead.ownerName} (${lead.ownerNik})` : lead.ownerNik}
+                    className="h-[38px] px-3 rounded-lg bg-[#FAF8FD] border border-[#DDD6FE] flex items-center font-semibold text-[#5B2C91] truncate"
+                  >
                     {lead.ownerName ? `${lead.ownerName} (${lead.ownerNik})` : lead.ownerNik}
                   </div>
                 </div>
@@ -506,7 +907,6 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
           <section className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-white">
             <header className="border-b border-[#F3F4F6] px-4 py-3 text-[11px] font-bold text-[#111827]">2. FOLLOW-UP</header>
             <div className="p-4"><p className="text-[12px] leading-relaxed text-[#6B7280]">Catat aktivitas untuk lead ini. Tambahkan lead lain bila telepon atau kunjungan mencakup beberapa kebutuhan nasabah.</p>
-            {feedback && <p role="alert" className="mt-3 text-[12px] text-red-700">{feedback.text}</p>}
             {effectiveCanEdit && <button type="button" onClick={()=>setActivityOpen(true)} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#5B2C91] px-4 py-2.5 text-[12px] font-semibold text-white hover:bg-[#4A1E7A]"><CheckCircle2 className="h-4 w-4" />Catat follow-up</button>}</div>
           </section>
           )}

@@ -129,11 +129,16 @@ FROM chain c LEFT JOIN LATERAL (
 CREATE OR REPLACE VIEW v_master_lookup AS
 SELECT 'CUSTOMER_CATEGORY'::text AS entity_code,id,code,name,is_active FROM customer_categories UNION ALL
 SELECT 'SEGMENT',id,code,name,is_active FROM segments UNION ALL SELECT 'PRODUCT',id,code,name,is_active FROM products UNION ALL
+SELECT 'PRODUCT_GROUP',id,code,name,is_active FROM product_groups UNION ALL
 SELECT 'LEAD_TYPE',id,code,name,is_active FROM lead_types UNION ALL SELECT 'LEAD_CHANNEL',id,code,name,is_active FROM lead_channels UNION ALL
 SELECT 'LEAD_SOURCE',id,code,name,is_active FROM source_lead UNION ALL SELECT 'STATUS',id,code,name,is_active FROM statuses UNION ALL
 SELECT 'ACTIVITY_TYPE',id,code,name,is_active FROM activity_types UNION ALL SELECT 'EVENT_TYPE',id,code,name,is_active FROM lead_event_types UNION ALL
 SELECT 'WORK_MODE',id,code,name,is_active FROM work_modes UNION ALL SELECT 'LEAVE_TYPE',id,code,name,is_active FROM leave_types UNION ALL
 SELECT 'LEAVE_STATUS',id,code,name,is_active FROM leave_statuses;
+
+CREATE OR REPLACE VIEW v_product_metadata AS
+SELECT p.id, p.code, p.name, p.product_group_id, pg.code AS product_group_code, pg.name AS product_group_name, p.is_active
+FROM products p LEFT JOIN product_groups pg ON pg.id = p.product_group_id;
 
 CREATE OR REPLACE VIEW v_activity_type_metadata AS
 SELECT id,code,name,requires_geotag,kpi_channel,is_active FROM activity_types;

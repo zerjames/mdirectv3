@@ -49,15 +49,28 @@ public class MasterService {
                         s.statusTitle()))
             .toList();
     var segments = items(MasterTable.SEGMENT);
-    var products = items(MasterTable.PRODUCT);
+    var products =
+        masters.productDetails().stream()
+            .map(
+                p ->
+                    new ProductItemResponse(
+                        p.id(),
+                        p.code(),
+                        p.name(),
+                        p.productGroupId(),
+                        p.productGroupCode(),
+                        p.productGroupName()))
+            .toList();
+    var productGroups = items(MasterTable.PRODUCT_GROUP);
     var types = items(MasterTable.LEAD_TYPE);
     return new MasterResponse(
         activities,
         results,
         segments.stream().map(LookupResponse::name).toList(),
-        products.stream().map(LookupResponse::name).toList(),
+        products.stream().map(ProductItemResponse::name).toList(),
         segments,
         products,
+        productGroups,
         items(MasterTable.CUSTOMER_CATEGORY),
         types,
         items(MasterTable.LEAD_SOURCE),

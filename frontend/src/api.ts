@@ -88,6 +88,9 @@ export interface Lead {
   segmentCode?: string;
   product: string;
   productCode?: string;
+  productGroupId?: string | null;
+  productGroupCode?: string | null;
+  productGroup?: string | null;
   unitId?: string | null;
   unitCode?: string | null;
   unitName?: string;
@@ -393,6 +396,12 @@ export interface MasterItem {
   name: string;
 }
 
+export interface ProductMasterItem extends MasterItem {
+  productGroupId?: string | null;
+  productGroupCode?: string | null;
+  productGroupName?: string | null;
+}
+
 export interface MasterData {
   activities: {
     id?: string;
@@ -413,7 +422,8 @@ export interface MasterData {
   segments: string[];
   products: string[];
   segmentItems?: MasterItem[];
-  productItems?: MasterItem[];
+  productItems?: ProductMasterItem[];
+  productGroups?: MasterItem[];
   customerCategories?: MasterItem[];
   leadTypes?: MasterItem[];
   leadSources?: MasterItem[];

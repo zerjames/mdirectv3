@@ -16,6 +16,14 @@ public class MasterRepository {
   public record SelectableStatusMeta(
       UUID id, String code, String name, String statusClassCode, String statusTitle) {}
 
+  public record ProductMeta(
+      UUID id,
+      String code,
+      String name,
+      UUID productGroupId,
+      String productGroupCode,
+      String productGroupName) {}
+
   private final NamedParameterJdbcTemplate jdbc;
 
   public MasterRepository(NamedParameterJdbcTemplate jdbc) { this.jdbc = jdbc; }
@@ -23,6 +31,25 @@ public class MasterRepository {
   public List<Lookup> all(MasterTable t) {
     return jdbc.query("SELECT id,code,name FROM v_master_lookup WHERE entity_code=:entity AND is_active AND UPPER(code) NOT LIKE 'DEMO-%' AND UPPER(name) NOT LIKE 'DEMO %' ORDER BY name,id",
         Map.of("entity", t.name()), (r,n) -> new Lookup(r.getObject("id", UUID.class),r.getString("code"),r.getString("name")));
+  }
+
+  public List<ProductMeta> productDetails() {
+    return jdbc.query(
+        """
+        SELECT id, code, name, product_group_id, product_group_code, product_group_name
+        FROM v_product_metadata
+        WHERE is_active AND UPPER(code) NOT LIKE 'DEMO-%' AND UPPER(name) NOT LIKE 'DEMO %'
+        ORDER BY name, id
+        """,
+        Map.of(),
+        (r, n) ->
+            new ProductMeta(
+                uuid(r, "id"),
+                r.getString("code"),
+                r.getString("name"),
+                uuid(r, "product_group_id"),
+                r.getString("product_group_code"),
+                r.getString("product_group_name")));
   }
 
   public List<ActivityTypeMeta> activityTypes() {
