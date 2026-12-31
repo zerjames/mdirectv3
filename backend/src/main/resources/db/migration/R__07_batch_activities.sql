@@ -58,6 +58,10 @@ BEGIN
  END IF;
  v_id := fn_create_own_lead(p_actor,p_reference_no,p_client_name,p_customer_category_key,p_segment_key,
   p_product_key,p_lead_type_key,p_currency_code,p_amount,p_remarks,p_today,p_now);
- UPDATE leads SET channel_id=v_channel WHERE id=v_id;
+ UPDATE leads SET channel_id=v_channel,
+  source_lead_id=(SELECT src.id FROM leads l JOIN lead_types lt ON lt.id=l.lead_type_id
+    JOIN source_lead src ON src.code=CASE WHEN upper(lt.code)='CAMPAIGN' THEN 'campaign' ELSE 'own_lead' END
+    WHERE l.id=v_id)
+ WHERE id=v_id;
  RETURN v_id;
 END $$;

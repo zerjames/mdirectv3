@@ -20,6 +20,9 @@ public class LeadMapper {
     return new LeadResponse(
         v.leadId(),
         v.customerId(),
+        v.customerCategoryId(),
+        v.segmentId(),
+        v.productId(),
         v.referenceNo(),
         v.clientName(),
         v.customerCategory(),

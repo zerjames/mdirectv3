@@ -17,75 +17,13 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class ReportRepository {
-  private static final String SELECT_COLUMNS =
-      """
-SELECT
-    COALESCE((last_act.occurred_at AT TIME ZONE 'Asia/Jakarta')::date, CAST(:today AS date))::text AS record_date,
-    u.sales_account AS sales_account,
-    COALESCE(sup.sales_account, u.sales_account) AS upline,
-    c.reference_no AS reference_no,
-    c.name AS client_name,
-    lt.name AS leads_type,
-    COALESCE(last_act.activity_name, 'System') AS activity,
-    CASE WHEN sc.code = 'CLOSED' THEN st.name ELSE COALESCE(last_act.result_name, st.name) END AS result,
-    (l.created_at AT TIME ZONE 'Asia/Jakarta')::date::text AS created_date,
-    l.expired_date::text AS expired_date,
-    CASE WHEN sc.code = 'CLOSED' THEN (COALESCE(l.closed_at, l.updated_at) AT TIME ZONE 'Asia/Jakarta')::date::text ELSE NULL END AS close_date,
-    p.name AS product,
-    seg.name AS product_category,
-    COALESCE(l.amount, 0) AS amount,
-    CASE sc.code
-        WHEN 'CLOSED' THEN 'Closed'
-        WHEN 'PENDING' THEN 'Pending'
-        ELSE 'Open'
-    END AS status,
-    GREATEST(0, (CAST(:today AS date) - (l.created_at AT TIME ZONE 'Asia/Jakarta')::date)) AS aging,
-    COALESCE(l.remarks, '') AS remarks
+  private static final String SELECT_COLUMNS = """
+SELECT l.record_date::text AS record_date,l.sales_account,l.upline,l.reference_no,l.client_name,l.leads_type,
+       l.activity,l.result,l.created_date::text AS created_date,l.expired_date::text AS expired_date,
+       l.close_date::text AS close_date,l.product,l.product_category,l.amount,l.status,l.aging,l.remarks
 """;
-
-  private static final String CORE_FROM =
-      """
-FROM leads l
-JOIN customers c ON c.id = l.customer_id
-JOIN users u ON u.id = l.assigned_to_user_id
-JOIN lead_types lt ON lt.id = l.lead_type_id
-JOIN products p ON p.id = l.product_id
-JOIN segments seg ON seg.id = l.segment_id
-JOIN statuses st ON st.id = l.current_status_id
-JOIN status_classes sc ON sc.id = st.status_class_id
-""";
-
-  private static final String LATERAL_JOINS =
-      """
-LEFT JOIN LATERAL (
-    SELECT sup_u.sales_account
-    FROM user_assignments ua
-    JOIN positions pos ON pos.id = ua.position_id
-    JOIN positions sup_pos ON sup_pos.id = pos.reports_to_position_id
-    JOIN user_assignments sup_ua
-           ON sup_ua.position_id = sup_pos.id
-          AND sup_ua.valid_from <= CURRENT_TIMESTAMP
-          AND (sup_ua.valid_until IS NULL OR sup_ua.valid_until > CURRENT_TIMESTAMP)
-    JOIN users sup_u ON sup_u.id = sup_ua.user_id
-    WHERE ua.user_id = u.id
-      AND ua.valid_from <= CURRENT_TIMESTAMP
-      AND (ua.valid_until IS NULL OR ua.valid_until > CURRENT_TIMESTAMP)
-    ORDER BY ua.is_primary DESC, ua.valid_from DESC
-    LIMIT 1
-) sup ON TRUE
-LEFT JOIN LATERAL (
-    SELECT at.name AS activity_name, ast.name AS result_name, a.occurred_at AS occurred_at
-    FROM lead_activities la
-    JOIN activities a ON a.id = la.activity_id
-    JOIN activity_types at ON at.id = a.activity_type_id
-    JOIN statuses ast ON ast.id = la.status_id
-    WHERE la.lead_id = l.id
-    ORDER BY a.occurred_at DESC, a.created_at DESC
-    LIMIT 1
-) last_act ON TRUE
-""";
-
-  private static final String ORDER_BY = " ORDER BY u.sales_account ASC, l.created_at DESC, l.id ASC";
+  private static final String CORE_FROM = " FROM v_leads_report l ";
+  private static final String ORDER_BY = " ORDER BY l.sales_account ASC,l.created_at DESC,l.lead_id ASC";
 
   private static final RowMapper<ReportRow> ROW_MAPPER =
       (r, n) ->
@@ -133,7 +71,7 @@ LEFT JOIN LATERAL (
       String leadsType,
       UUID rmUserId) {
     var filter = buildFilter(scope, today, startDate, endDate, leadTypeId, leadsType, rmUserId);
-    String sql = SELECT_COLUMNS + CORE_FROM + LATERAL_JOINS + filter.whereSql() + ORDER_BY;
+    String sql = SELECT_COLUMNS + CORE_FROM + filter.whereSql() + ORDER_BY;
     return jdbc.query(sql, filter.params(), ROW_MAPPER);
   }
 
@@ -152,7 +90,6 @@ LEFT JOIN LATERAL (
     String sql =
         SELECT_COLUMNS
             + CORE_FROM
-            + LATERAL_JOINS
             + filter.whereSql()
             + ORDER_BY
             + " LIMIT :limit OFFSET :offset";
@@ -170,17 +107,8 @@ LEFT JOIN LATERAL (
     var filter = buildFilter(scope, today, startDate, endDate, leadTypeId, leadsType, rmUserId);
     String sql =
         """
-SELECT
-    COUNT(*) AS total_rows,
-    COALESCE(SUM(COALESCE(l.amount, 0)) FILTER (
-        WHERE sc.code <> 'CLOSED'
-           OR (
-             fn_closed_result_class(sc.code, st.outcome_type) = 'WON'
-           )
-    ), 0) AS total_amount
-"""
-            + CORE_FROM
-            + filter.whereSql();
+SELECT COUNT(*) AS total_rows,COALESCE(SUM(l.amount) FILTER (WHERE l.is_pipeline_amount),0) AS total_amount
+""" + CORE_FROM + filter.whereSql();
     var result =
         jdbc.queryForObject(
             sql,
@@ -201,7 +129,7 @@ SELECT
       UUID leadTypeId,
       String leadsType,
       UUID rmUserId) {
-    var params = LeadScopeSql.parameters(scope).addValue("today", today);
+    var params = LeadScopeSql.parameters(scope);
     var where = new StringBuilder("WHERE ").append(LeadScopeSql.condition(scope));
     if (endDate != null) {
       where.append(" AND (l.created_at AT TIME ZONE 'Asia/Jakarta')::date <= :endDate");
@@ -209,8 +137,7 @@ SELECT
     }
     if (startDate != null) {
       where.append(
-          " AND (sc.code <> 'CLOSED' OR (COALESCE(l.closed_at, l.updated_at, l.created_at) AT TIME"
-              + " ZONE 'Asia/Jakarta')::date >= :startDate)");
+          " AND (l.status_class_code <> 'CLOSED' OR l.effective_close_date >= :startDate)");
       params.addValue("startDate", startDate);
     }
     if (leadTypeId != null) {
@@ -218,7 +145,7 @@ SELECT
       params.addValue("leadTypeId", leadTypeId);
     }
     if (leadsType != null && !leadsType.isBlank()) {
-      where.append(" AND (LOWER(lt.code) = LOWER(:leadsType) OR LOWER(lt.name) = LOWER(:leadsType))");
+      where.append(" AND (LOWER(l.lead_type_code) = LOWER(:leadsType) OR LOWER(l.leads_type) = LOWER(:leadsType))");
       params.addValue("leadsType", leadsType.trim());
     }
     if (rmUserId != null) {

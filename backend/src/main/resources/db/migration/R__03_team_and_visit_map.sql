@@ -91,17 +91,15 @@ BEGIN
         SELECT DISTINCT uid AS user_id
         FROM (
             SELECT a.user_id AS uid
-            FROM attendance a
-            JOIN work_modes wm ON wm.id = a.work_mode_id
+            FROM v_attendance_enriched a
             WHERE a.user_id IN (SELECT user_id FROM monitored)
-              AND UPPER(wm.code) IN ('CUTI', 'LEAVE')
+              AND UPPER(a.work_mode_code) IN ('CUTI', 'LEAVE')
               AND a.business_date = v_today
             UNION
             SELECT lr.applicant_user_id AS uid
-            FROM leave_requests lr
-            JOIN leave_statuses ls ON ls.id = lr.status_id
+            FROM v_leave_requests_enriched lr
             WHERE lr.applicant_user_id IN (SELECT user_id FROM monitored)
-              AND ls.code = 'APPROVED'
+              AND lr.status_code = 'APPROVED'
               AND lr.start_date <= v_today
               AND lr.end_date >= v_today
         ) t
@@ -110,23 +108,21 @@ BEGIN
         SELECT user_id, COUNT(DISTINCT leave_day)::int AS cuti_days
         FROM (
             SELECT a.user_id, a.business_date AS leave_day
-            FROM attendance a
-            JOIN work_modes wm ON wm.id = a.work_mode_id
+            FROM v_attendance_enriched a
             WHERE a.user_id IN (SELECT user_id FROM monitored)
-              AND UPPER(wm.code) IN ('CUTI', 'LEAVE')
+              AND UPPER(a.work_mode_code) IN ('CUTI', 'LEAVE')
               AND a.business_date BETWEEN v_start AND v_end
               AND fn_is_business_day(a.business_date)
             UNION
             SELECT lr.applicant_user_id AS user_id, d::date AS leave_day
-            FROM leave_requests lr
-            JOIN leave_statuses ls ON ls.id = lr.status_id
+            FROM v_leave_requests_enriched lr
             CROSS JOIN LATERAL generate_series(
                 GREATEST(lr.start_date, v_start),
                 LEAST(lr.end_date, v_end),
                 interval '1 day'
             ) d
             WHERE lr.applicant_user_id IN (SELECT user_id FROM monitored)
-              AND ls.code = 'APPROVED'
+              AND lr.status_code = 'APPROVED'
               AND lr.start_date <= v_end
               AND lr.end_date >= v_start
               AND fn_is_business_day(d::date)
@@ -137,24 +133,20 @@ BEGIN
         SELECT
             l.assigned_to_user_id AS user_id,
             COUNT(*) FILTER (
-                WHERE sc.code <> 'CLOSED'
+                WHERE l.status_class_code <> 'CLOSED'
                   AND EXISTS (
                       SELECT 1
-                      FROM lead_activities la
-                      JOIN activities a ON a.id = la.activity_id
-                      WHERE la.lead_id = l.id
-                        AND (a.occurred_at AT TIME ZONE 'Asia/Jakarta')::date = v_today
+                      FROM v_lead_activity_details la
+                      WHERE la.lead_id = l.lead_id AND (la.occurred_at AT TIME ZONE 'Asia/Jakarta')::date = v_today
                   )
             )::int AS actioned_count,
-            COUNT(*) FILTER (WHERE sc.code <> 'CLOSED')::int AS active_leads,
-            COUNT(*) FILTER (WHERE sc.code = 'CLOSED')::int AS closed_total,
-            COUNT(*) FILTER (WHERE fn_closed_result_class(sc.code,st.outcome_type)='WON')::int AS closed_won,
-            COUNT(*) FILTER (WHERE fn_closed_result_class(sc.code,st.outcome_type)='LOST')::int AS closed_lost,
-            COUNT(*) FILTER (WHERE fn_closed_result_class(sc.code,st.outcome_type)='NEUTRAL')::int AS closed_neutral,
-            COUNT(*) FILTER (WHERE sc.code <> 'CLOSED' AND l.due_date IS NOT NULL AND l.due_date < v_today)::int AS overdue_count
-        FROM leads l
-        JOIN statuses st ON st.id = l.current_status_id
-        JOIN status_classes sc ON sc.id = st.status_class_id
+            COUNT(*) FILTER (WHERE l.status_class_code <> 'CLOSED')::int AS active_leads,
+            COUNT(*) FILTER (WHERE l.status_class_code = 'CLOSED')::int AS closed_total,
+            COUNT(*) FILTER (WHERE fn_closed_result_class(l.status_class_code,l.outcome_type)='WON')::int AS closed_won,
+            COUNT(*) FILTER (WHERE fn_closed_result_class(l.status_class_code,l.outcome_type)='LOST')::int AS closed_lost,
+            COUNT(*) FILTER (WHERE fn_closed_result_class(l.status_class_code,l.outcome_type)='NEUTRAL')::int AS closed_neutral,
+            COUNT(*) FILTER (WHERE l.status_class_code <> 'CLOSED' AND l.due_date IS NOT NULL AND l.due_date < v_today)::int AS overdue_count
+        FROM v_leads_enriched l
         WHERE l.assigned_to_user_id IN (SELECT user_id FROM monitored)
           AND (
               l.assigned_to_user_id IN (SELECT user_id FROM owner_ids)
@@ -162,7 +154,7 @@ BEGIN
           )
           AND (l.created_at AT TIME ZONE 'Asia/Jakarta')::date <= v_end
           AND (
-              sc.code <> 'CLOSED'
+              l.status_class_code <> 'CLOSED'
               OR COALESCE((l.closed_at AT TIME ZONE 'Asia/Jakarta')::date, (l.created_at AT TIME ZONE 'Asia/Jakarta')::date) >= v_start
           )
         GROUP BY l.assigned_to_user_id
@@ -170,10 +162,9 @@ BEGIN
     activity_counts AS (
         SELECT
             a.performed_by AS user_id,
-            COUNT(DISTINCT a.id) FILTER (WHERE at.kpi_channel = 'CALL')::int AS total_calls,
-            COUNT(DISTINCT a.id) FILTER (WHERE at.kpi_channel = 'VISIT')::int AS total_visits
-        FROM activities a
-        JOIN activity_types at ON at.id = a.activity_type_id
+            COUNT(DISTINCT a.id) FILTER (WHERE a.kpi_channel = 'CALL')::int AS total_calls,
+            COUNT(DISTINCT a.id) FILTER (WHERE a.kpi_channel = 'VISIT')::int AS total_visits
+        FROM v_activity_enriched a
         WHERE a.performed_by IN (SELECT user_id FROM monitored)
           AND (a.occurred_at AT TIME ZONE 'Asia/Jakarta')::date BETWEEN v_start AND v_end
         GROUP BY a.performed_by
@@ -181,12 +172,11 @@ BEGIN
     att_today AS (
         SELECT DISTINCT ON (a.user_id)
             a.user_id,
-            wm.code AS work_mode_code
-        FROM attendance a
-        JOIN work_modes wm ON wm.id = a.work_mode_id
+            a.work_mode_code AS work_mode_code
+        FROM v_attendance_enriched a
         WHERE a.user_id IN (SELECT user_id FROM monitored)
           AND a.business_date = v_today
-        ORDER BY a.user_id, a.created_at DESC
+        ORDER BY a.user_id, a.checked_in_at DESC
     ),
     member_base AS (
         SELECT

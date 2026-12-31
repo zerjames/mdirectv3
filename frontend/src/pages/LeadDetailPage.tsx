@@ -83,6 +83,9 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
   });
 
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editBusy, setEditBusy] = useState(false);
+  const [editForm, setEditForm] = useState({ referenceNo: '', clientName: '', customerCategoryId: '', segmentId: '', productId: '', channelId: '', amount: '', currencyCode: 'IDR', remarks: '' });
   const [commentText, setCommentText] = useState('');
   const [sendingComment, setSendingComment] = useState(false);
 
@@ -150,6 +153,22 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
   const isOverdueOrSystemClosed = isOverdue || isSystemClosed;
   const isLockedFollowUp = isClosed || isOverdueOrSystemClosed;
   const effectiveCanEdit = canEdit && !isLockedFollowUp;
+
+  function openEdit() {
+    if (!lead) return;
+    setEditForm({ referenceNo: lead.referenceNo, clientName: lead.clientName, customerCategoryId: lead.customerCategoryId || master.customerCategories?.find(x => x.name === lead.customerCategory)?.id || '', segmentId: lead.segmentId || master.segmentItems?.find(x => x.name === lead.segment)?.id || '', productId: lead.productId || master.productItems?.find(x => x.name === lead.product)?.id || '', channelId: lead.channelId || '', amount: String(lead.amount ?? 0), currencyCode: lead.currencyCode || 'IDR', remarks: lead.remarks || '' });
+    setFeedback(null); setEditOpen(true);
+  }
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault(); if (!lead || editBusy) return;
+    setEditBusy(true); setFeedback(null);
+    try {
+      await api.updateLead(leadId, { ...editForm, amount: Number(editForm.amount), leadTypeId: lead.leadTypeCode || 'OWN_LEAD' });
+      setEditOpen(false); await load(); onUpdated?.();
+      setFeedback({ type: 'success', text: 'Detail lead berhasil diperbarui.' });
+    } catch (err) { setFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Gagal menyimpan perubahan.' }); }
+    finally { setEditBusy(false); }
+  }
 
   function refreshExpiredPhoto(url: string) {
     const key = new URL(url, window.location.href).pathname;
@@ -229,6 +248,7 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
   return (
     <div className="space-y-4">
       {activityOpen && <BatchActivityModal initialIds={[leadId]} onClose={()=>setActivityOpen(false)} onSaved={()=>{setActivityOpen(false);load().catch(reportApiError);onUpdated?.();}} />}
+      {editOpen && <div className="fixed inset-0 z-[110] flex items-center justify-center bg-[#111827]/45 p-3 sm:p-5" role="dialog" aria-modal="true" aria-labelledby="edit-lead-title"><form onSubmit={saveEdit} className="max-h-[94dvh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-xl"><header className="sticky top-0 flex items-center justify-between border-b border-[#E5E7EB] bg-white px-5 py-4"><div><h2 id="edit-lead-title" className="text-[15px] font-semibold text-[#111827]">Edit detail lead</h2><p className="mt-1 text-[11px] text-[#6B7280]">Data nasabah yang diubah berlaku untuk semua lead nasabah ini.</p></div><button type="button" onClick={() => setEditOpen(false)} className="rounded-lg p-2 text-[#6B7280] hover:bg-[#F3F4F6]" aria-label="Tutup">×</button></header><div className="grid gap-4 p-5 sm:grid-cols-2">{([['Nomor referensi','referenceNo'],['Nama nasabah','clientName']] as const).map(([label,key]) => <label key={key} className="text-[11.5px] font-semibold text-[#374151]">{label}<input required value={editForm[key]} onChange={e => setEditForm(s => ({...s,[key]:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label>)}<label className="text-[11.5px] font-semibold text-[#374151]">Kategori nasabah<select required value={editForm.customerCategoryId} onChange={e => setEditForm(s => ({...s,customerCategoryId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.customerCategories?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Channel<select required value={editForm.channelId} onChange={e => setEditForm(s => ({...s,channelId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.leadChannels?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Segmen<select required value={editForm.segmentId} onChange={e => setEditForm(s => ({...s,segmentId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.segmentItems?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Produk<select required value={editForm.productId} onChange={e => setEditForm(s => ({...s,productId:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] bg-white px-3 py-2.5 text-[12px] font-normal">{master.productItems?.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label><label className="text-[11.5px] font-semibold text-[#374151]">Estimasi nominal<input type="number" min="0" required value={editForm.amount} onChange={e => setEditForm(s => ({...s,amount:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label><label className="text-[11.5px] font-semibold text-[#374151]">Mata uang<input maxLength={3} required value={editForm.currencyCode} onChange={e => setEditForm(s => ({...s,currencyCode:e.target.value.toUpperCase()}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label><label className="text-[11.5px] font-semibold text-[#374151] sm:col-span-2">Catatan<textarea rows={3} value={editForm.remarks} onChange={e => setEditForm(s => ({...s,remarks:e.target.value}))} className="mt-1 w-full rounded-lg border border-[#D1D5DB] px-3 py-2.5 text-[12px] font-normal" /></label></div><footer className="sticky bottom-0 flex justify-end gap-2 border-t border-[#E5E7EB] bg-white px-5 py-3"><button type="button" onClick={()=>setEditOpen(false)} className="rounded-lg border border-[#D1D5DB] px-4 py-2 text-[12px] font-semibold text-[#374151]">Batal</button><button disabled={editBusy} className="rounded-lg bg-[#5B2C91] px-4 py-2 text-[12px] font-semibold text-white disabled:opacity-50">{editBusy?'Menyimpan…':'Simpan perubahan'}</button></footer></form></div>}
       <div className="text-sm text-gray-600">Channel: {lead.channel || 'Non Kebun'} · Source Lead: {lead.source || 'Belum ditentukan'}</div>
       {/* Top Action Row */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -317,22 +337,14 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_374px] gap-5 items-start">
         {/* Left Column */}
         <div className="space-y-5 min-w-0">
-          {/* 1. Leads Data */}
+          {/* Customer and lead product cards */}
           <div className="bg-white border border-[#E5E7EB] rounded-xl overflow-hidden">
             <div className="h-[48px] px-4 lg:px-5 border-b border-[#F3F4F6] flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold tracking-wide text-[#111827]">1. LEADS DATA</span>
-              <span className="text-[11px] text-[#6B7280] flex items-center gap-1 shrink-0">
-                <Lock className="w-3 h-3" /> Identitas Terkunci
-              </span>
+              <span className="text-[11px] font-bold tracking-wide text-[#111827]">1. DATA NASABAH</span>
+              {effectiveCanEdit && <button type="button" onClick={openEdit} className="rounded-lg border border-[#DDD6FE] px-3 py-1.5 text-[11px] font-semibold text-[#5B2C91] hover:bg-[#FAF8FD]">Edit detail</button>}
             </div>
             <div className="p-4 lg:p-5 space-y-3.5 text-[13px]">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <div className="text-[11px] text-[#6B7280] mb-1">Expired Date (Due Date)</div>
-                  <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">
-                    {formatDateID(lead.dueDate)}
-                  </div>
-                </div>
                 <div>
                   <div className="text-[11px] text-[#6B7280] mb-1">Reference No</div>
                   <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">
@@ -345,70 +357,19 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
                     {lead.clientName}
                   </div>
                 </div>
-                <div>
-                  <div className="text-[11px] text-[#6B7280] mb-1">Leads Type</div>
-                  <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">
-                    {lead.leadsType}
-                  </div>
-                </div>
+                <div><div className="text-[11px] text-[#6B7280] mb-1">Kategori Nasabah</div><div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">{lead.customerCategory}</div></div>
               </div>
 
-              <div>
-                <div className="text-[11px] text-[#6B7280] mb-1.5">Customer Category</div>
-                <div className="flex flex-wrap gap-2">
-                  {(master.customerCategories && master.customerCategories.length > 0
-                    ? master.customerCategories.map((c) => c.name)
-                    : ['Individu', 'Non Individu', 'Muamalat Prioritas']
-                  ).map((cat) => {
-                    const selected = lead.customerCategory.toLowerCase() === cat.toLowerCase();
-                    return (
-                      <div
-                        key={cat}
-                        className={`inline-flex items-center gap-2 h-[36px] px-3 rounded-lg border text-[12px] ${
-                          selected
-                            ? effectiveCanEdit
-                              ? 'bg-[#FAF8FD] border-[#5B2C91] font-semibold text-[#111827]'
-                              : 'bg-[#F9FAFB] border-[#D1D5DB] font-semibold text-[#374151]'
-                            : 'bg-white border-[#E5E7EB] text-[#6B7280]'
-                        }`}
-                      >
-                        <span
-                          className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${
-                            selected
-                              ? effectiveCanEdit
-                                ? 'border-[#5B2C91]'
-                                : 'border-[#6B7280]'
-                              : 'border-[#D1D5DB]'
-                          }`}
-                        >
-                          {selected && (
-                            <span
-                              className={`w-2 h-2 rounded-full ${effectiveCanEdit ? 'bg-[#5B2C91]' : 'bg-[#6B7280]'}`}
-                            />
-                          )}
-                        </span>
-                        <span>{cat}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
+            </div>
+          </div>
+          <div className="bg-white border border-[#E5E7EB] rounded-xl overflow-hidden">
+            <div className="h-[48px] px-4 lg:px-5 border-b border-[#F3F4F6] flex items-center justify-between"><span className="text-[11px] font-bold tracking-wide text-[#111827]">2. PRODUK LEAD</span><span className="text-[11px] text-[#6B7280]">{lead.leadsType}</span></div>
+            <div className="p-4 lg:p-5 space-y-3.5 text-[13px]">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <div className="text-[11px] text-[#6B7280] mb-1">Segment</div>
-                  <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">
-                    {lead.segment}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[#6B7280] mb-1">Product</div>
-                  <div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">
-                    {lead.product}
-                  </div>
-                </div>
+                <div><div className="text-[11px] text-[#6B7280] mb-1">Tenggat</div><div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">{formatDateID(lead.dueDate)}</div></div>
+                <div><div className="text-[11px] text-[#6B7280] mb-1">Segment</div><div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">{lead.segment}</div></div>
+                <div><div className="text-[11px] text-[#6B7280] mb-1">Product</div><div className="h-[38px] px-3 rounded-lg bg-[#F9FAFB] border border-[#E5E7EB] flex items-center text-[#374151]">{lead.product}</div></div>
               </div>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <div className="text-[11px] text-[#6B7280] mb-1">Amount ({lead.currencyCode || 'IDR'})</div>

@@ -41,7 +41,8 @@ export function NewOwnLeadPage({ onBack, onCreated }: { onBack: () => void; onCr
       .then((m) => {
         const ownLead = m.leadTypes?.find((type) => type.code === 'OWN_LEAD');
         setLeadTypeId(ownLead?.id || '');
-        setChannels(m.leadChannels || []); setChannelId(m.leadChannels?.find(c=>c.code==='NON_KEBUN')?.id || '');
+        setChannels(m.leadChannels || []);
+        setChannelId(m.leadChannels?.find(c => c.code === 'NON_KEBUN')?.id || '');
         if (!ownLead) setError('Master Own Lead belum tersedia. Jalankan seed master sebelum membuat lead.');
         const cats = m.customerCategories || [];
         setCategories(cats);
@@ -147,8 +148,11 @@ export function NewOwnLeadPage({ onBack, onCreated }: { onBack: () => void; onCr
 
         <form onSubmit={handleSubmit} noValidate className="p-4 sm:p-5 lg:p-6 space-y-4">
           <div className="grid sm:grid-cols-2 gap-4">
-            <label className="block text-sm">Channel *<select required value={channelId} onChange={e=>setChannelId(e.target.value)} className="w-full border rounded-lg p-2"><option value="">Pilih channel</option>{channels.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-            <label className="block text-sm">Source Lead<input readOnly value="Belum ditentukan" className="w-full border rounded-lg p-2 bg-gray-50" /></label>
+            <label htmlFor="new-lead-channel" className="block text-[12px] font-medium text-[#374151]">Channel *
+              <select id="new-lead-channel" required value={channelId} onChange={e=>setChannelId(e.target.value)} className="mt-1 min-h-[44px] w-full rounded-lg border border-[#D1D5DB] bg-white px-3 text-[13px] focus:border-[#5B2C91] focus:outline-none">
+                <option value="">Pilih channel</option>{channels.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
           </div>
           {error && (
             <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-[13px] text-red-700">

@@ -69,6 +69,9 @@ export interface User {
 
 export interface Lead {
   customerPhotoUrl?: string | null;
+  customerCategoryId?: string;
+  segmentId?: string;
+  productId?: string;
   channelId?: string; channel?: string; channelCode?: string; sourceLeadId?: string | null; followedUpOnDate?: boolean;
   leadId: string;
   customerId?: string;
@@ -836,6 +839,12 @@ export const api = {
     ),
   createLead: (payload: CreateLeadInput) =>
     req<Lead>('/api/v1/leads', { method: 'POST', body: JSON.stringify(payload) }),
+  updateLead: (leadId: string, payload: CreateLeadInput) =>
+    req<Lead>(`/api/v1/leads/${leadId}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  reverseGeocode: (latitude: number, longitude: number, opts?: { signal?: AbortSignal }) => {
+    const q = new URLSearchParams({ latitude: String(latitude), longitude: String(longitude) });
+    return req<{ displayName: string }>(`/api/v1/location/reverse-geocode?${q}`, { signal: opts?.signal });
+  },
   leadDetail: (leadId: string) =>
     req<{
       lead: Lead;

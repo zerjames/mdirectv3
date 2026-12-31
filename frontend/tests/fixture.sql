@@ -48,10 +48,10 @@ INSERT INTO customers(id,reference_no,name,customer_category_id) VALUES
  ('40000000-0000-0000-0000-000000000001','E2E-REF-001','Nasabah Pengujian',(SELECT id FROM customer_categories WHERE code='INDIVIDU'));
 INSERT INTO customer_segments(customer_id,segment_id) VALUES
  ('40000000-0000-0000-0000-000000000001',(SELECT id FROM segments WHERE code='LEADS_HO'));
-INSERT INTO leads(id,customer_id,segment_id,product_id,organization_unit_id,lead_type_id,created_by,assigned_to_user_id,current_status_id,amount,currency_code,due_date,expired_date,created_at) VALUES
+INSERT INTO leads(id,customer_id,segment_id,product_id,organization_unit_id,lead_type_id,source_lead_id,created_by,assigned_to_user_id,current_status_id,amount,currency_code,due_date,expired_date,created_at) VALUES
  ('50000000-0000-0000-0000-000000000001','40000000-0000-0000-0000-000000000001',
  (SELECT id FROM segments WHERE code='LEADS_HO'),(SELECT id FROM products WHERE code='TAB_HIJRAH'),
- '10000000-0000-0000-0000-000000000002',(SELECT id FROM lead_types WHERE code='OWN_LEAD'),
+ '10000000-0000-0000-0000-000000000002',(SELECT id FROM lead_types WHERE code='OWN_LEAD'),(SELECT id FROM source_lead WHERE code='own_lead'),
  '30000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000001',
  (SELECT id FROM statuses WHERE code='OPEN'),1000000,'IDR',CURRENT_DATE-1,CURRENT_DATE+30,CURRENT_DATE-INTERVAL '2 days');
 COMMIT;

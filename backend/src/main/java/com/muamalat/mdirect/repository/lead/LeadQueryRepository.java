@@ -14,108 +14,23 @@ public class LeadQueryRepository {
   private final NamedParameterJdbcTemplate jdbc;
   private static final String BASE_SQL =
       """
-SELECT l.id::text AS "leadId",
-       c.id::text AS "customerId",
-       c.reference_no AS "referenceNo",
-       c.name AS "clientName",
-       c.avatar_object_key AS "customerAvatarObjectKey",
-       cc.name AS "customerCategory",
-       cc.code AS "customerCategoryCode",
-       lt.name AS "leadsType",
-       lt.code AS "leadTypeCode",
-       src.name AS "source", src.code AS "sourceCode", src.id::text AS "sourceLeadId",
-       ch.id::text AS "channelId", ch.name AS "channel", ch.code AS "channelCode",
-       lower(st.outcome_type) AS "outcomeType", st.outcome_label AS "outcomeLabel",
-
-
-       seg.name AS "segment",
-       seg.code AS "segmentCode",
-       p.name AS "product",
-       p.code AS "productCode",
-       ou.id::text AS "unitId",
-       ou.code AS "unitCode",
-       ou.name AS "unitName",
-       ou.region AS "unitRegion",
-       l.amount,
-       l.currency_code AS "currencyCode",
-       CASE sc.code
-           WHEN 'CLOSED' THEN 'Closed'
-           WHEN 'PENDING' THEN 'Pending'
-           ELSE 'Open'
-       END AS "status",
-       sc.code AS "statusClassCode",
-       st.code AS "statusCode",
-       st.name AS "statusName",
-       l.due_date::text AS "dueDate",
-       l.expired_date::text AS "expiredDate",
-       l.closed_at AS "closedAt",
-       COALESCE(l.remarks, '') AS "remarks",
-       u.id::text AS "ownerUserId",
-       u.sales_account AS "ownerSalesAccount",
-       u.full_name AS "ownerName",
-       EXISTS (
-           SELECT 1
-           FROM lead_activities la_t
-           JOIN activities a_t ON a_t.id = la_t.activity_id
-           WHERE la_t.lead_id = l.id
-             AND (a_t.occurred_at AT TIME ZONE 'Asia/Jakarta')::date = :today
-       ) AS "actionedToday",
-       vis.location_address AS "lastVisitLocation",
-       vis.latitude::double precision AS "lastVisitLat",
-       vis.longitude::double precision AS "lastVisitLng",
-       COALESCE(
-           last_act.summary,
-           CASE WHEN sc.code = 'CLOSED' THEN 'Closed — ' || st.name ELSE 'System — Lead Dibuat' END
-       ) AS "lastActivitySummary",
-       COALESCE(act_stats.photo_count, 0) AS "photoCount",
-       COALESCE(cmt_stats.comment_count, 0) AS "commentCount",
-       CASE WHEN sc.code = 'CLOSED' THEN st.name ELSE NULL END AS "closedResult",
-       l.created_at AS "createdAt",
-       (sc.code <> 'CLOSED' AND l.due_date IS NOT NULL AND l.due_date < :today) AS "isOverdue",
-       (sc.code = 'CLOSED' AND st.outcome_type = 'SYSTEM') AS "isClosedBySystem"
-FROM leads l
-JOIN customers c ON c.id = l.customer_id
-JOIN customer_categories cc ON cc.id = c.customer_category_id
-JOIN segments seg ON seg.id = l.segment_id
-JOIN products p ON p.id = l.product_id
-JOIN organization_units ou ON ou.id = l.organization_unit_id
-JOIN lead_types lt ON lt.id = l.lead_type_id
-JOIN lead_channels ch ON ch.id=l.channel_id
-LEFT JOIN source_lead src ON src.id=l.source_lead_id
-
-JOIN users u ON u.id = l.assigned_to_user_id
-JOIN statuses st ON st.id = l.current_status_id
-JOIN status_classes sc ON sc.id = st.status_class_id
-LEFT JOIN LATERAL (
-    SELECT a.location_address, a.latitude, a.longitude
-    FROM lead_activities la
-    JOIN activities a ON a.id = la.activity_id
-    WHERE la.lead_id = l.id
-      AND (a.latitude IS NOT NULL OR NULLIF(BTRIM(COALESCE(a.location_address, '')), '') IS NOT NULL)
-    ORDER BY a.occurred_at DESC, a.created_at DESC
-    LIMIT 1
-) vis ON TRUE
-LEFT JOIN LATERAL (
-    SELECT atype.name || ' — ' || ast.name AS summary
-    FROM lead_activities la
-    JOIN activities a ON a.id = la.activity_id
-    JOIN activity_types atype ON atype.id = a.activity_type_id
-    JOIN statuses ast ON ast.id = la.status_id
-    WHERE la.lead_id = l.id
-    ORDER BY a.occurred_at DESC, a.created_at DESC
-    LIMIT 1
-) last_act ON TRUE
-LEFT JOIN LATERAL (
-    SELECT COALESCE(SUM(COALESCE(array_length(a.photo_keys, 1), 0)), 0)::int AS photo_count
-    FROM lead_activities la
-    JOIN activities a ON a.id = la.activity_id
-    WHERE la.lead_id = l.id
-) act_stats ON TRUE
-LEFT JOIN LATERAL (
-    SELECT COUNT(*)::int AS comment_count
-    FROM lead_comments lc
-    WHERE lc.lead_id = l.id
-) cmt_stats ON TRUE
+SELECT lead_id::text AS "leadId", customer_id::text AS "customerId",
+       customer_category_id::text AS "customerCategoryId", segment_id::text AS "segmentId", product_id::text AS "productId",
+       customer_avatar_object_key AS "customerAvatarObjectKey", reference_no AS "referenceNo", client_name AS "clientName",
+       customer_category AS "customerCategory", customer_category_code AS "customerCategoryCode",
+       leads_type AS "leadsType", lead_type_code AS "leadTypeCode", source, source_code AS "sourceCode",
+       source_lead_id::text AS "sourceLeadId", channel_id::text AS "channelId", channel, channel_code AS "channelCode",
+       lower(outcome_type) AS "outcomeType", outcome_label AS "outcomeLabel", segment, segment_code AS "segmentCode",
+       product, product_code AS "productCode", organization_unit_id::text AS "unitId", unit_code AS "unitCode",
+       unit_name AS "unitName", unit_region AS "unitRegion", amount, currency_code AS "currencyCode", status,
+       status_class_code AS "statusClassCode", status_code AS "statusCode", status_name AS "statusName",
+       due_date::text AS "dueDate", expired_date::text AS "expiredDate", closed_at AS "closedAt", remarks,
+       assigned_to_user_id::text AS "ownerUserId", owner_sales_account AS "ownerSalesAccount", owner_name AS "ownerName",
+       actioned_today AS "actionedToday", last_visit_location AS "lastVisitLocation", last_visit_lat AS "lastVisitLat",
+       last_visit_lng AS "lastVisitLng", last_activity_summary AS "lastActivitySummary", photo_count AS "photoCount",
+       comment_count AS "commentCount", closed_result AS "closedResult", created_at AS "createdAt", is_overdue AS "isOverdue",
+       is_closed_by_system AS "isClosedBySystem"
+FROM v_leads_enriched
 """;
 
   public LeadQueryRepository(NamedParameterJdbcTemplate jdbc) {
@@ -129,9 +44,9 @@ LEFT JOIN LATERAL (
       String reference,
       String client,
       LocalDate today) {
-    var params = new MapSqlParameterSource("owners", scope.ownerIds()).addValue("today", today);
+    var params = new MapSqlParameterSource("owners", scope.ownerIds());
     StringBuilder query =
-        new StringBuilder(BASE_SQL).append(" WHERE (l.assigned_to_user_id IN (:owners)");
+        new StringBuilder(BASE_SQL).append(" l WHERE (l.assigned_to_user_id IN (:owners)");
     if (!scope.unitIds().isEmpty()) {
       query.append(" OR l.organization_unit_id IN (:units)");
       params.addValue("units", scope.unitIds());
@@ -143,27 +58,27 @@ LEFT JOIN LATERAL (
     }
     if (status != null && !status.isBlank() && !status.equalsIgnoreCase("ALL")) {
       String code = status.toUpperCase(Locale.ROOT);
-      if (code.equals("ACTIVE")) query.append(" AND sc.code<>'CLOSED'");
+      if (code.equals("ACTIVE")) query.append(" AND l.status_class_code<>'CLOSED'");
       else {
-        query.append(" AND sc.code=:status");
+        query.append(" AND l.status_class_code=:status");
         params.addValue("status", code);
       }
     }
     if (reference != null && !reference.isBlank()) {
-      query.append(" AND c.reference_no ILIKE :reference");
+      query.append(" AND l.reference_no ILIKE :reference");
       params.addValue("reference", "%" + reference.trim() + "%");
     }
     if (client != null && !client.isBlank()) {
-      query.append(" AND c.name ILIKE :client");
+      query.append(" AND l.client_name ILIKE :client");
       params.addValue("client", "%" + client.trim() + "%");
     }
-    query.append(" ORDER BY l.due_date ASC NULLS LAST,l.id DESC");
+    query.append(" ORDER BY l.due_date ASC NULLS LAST,l.lead_id DESC");
     return jdbc.query(query.toString(), params, LeadRows::lead);
   }
 
   public Optional<LeadView> detail(UUID id, LocalDate today) {
     return jdbc
-        .query(BASE_SQL + " WHERE l.id=:id", Map.of("id", id, "today", today), LeadRows::lead)
+        .query(BASE_SQL + " l WHERE l.lead_id=:id", Map.of("id", id), LeadRows::lead)
         .stream()
         .findFirst();
   }
@@ -171,36 +86,14 @@ LEFT JOIN LATERAL (
   public List<ActivityView> activities(UUID id) {
     return jdbc.query(
         """
-        SELECT a.id::text AS "leadActivityId",
-               la.lead_id::text AS "leadId",
-               u.sales_account AS "actorNik",
-               u.full_name AS "actorName",
-               at.code AS "activityTypeCode",
-               at.name AS "activityType",
-               st.code AS "statusCode",
-               st.name AS "activityResult",
-               CASE sc.code
-                   WHEN 'CLOSED' THEN 'Closed'
-                   WHEN 'PENDING' THEN 'Pending'
-                   ELSE 'Open'
-               END AS "statusAfter",
-               sc.code AS "statusClassCode",
-               la.next_action_date::text AS "nextActionDate",
-               COALESCE(la.remarks, a.description) AS "remarks",
-               a.photo_keys AS "photoKeys",
-               a.location_address AS "visitLocation",
-               a.latitude::double precision AS "visitLat",
-               a.longitude::double precision AS "visitLng",
-               a.occurred_at AS "occurredAt",
-               a.created_at AS "createdAt"
-        FROM lead_activities la
-        JOIN activities a ON a.id = la.activity_id
-        JOIN activity_types at ON at.id = a.activity_type_id
-        JOIN statuses st ON st.id = la.status_id
-        JOIN status_classes sc ON sc.id = st.status_class_id
-        JOIN users u ON u.id = a.performed_by
-        WHERE la.lead_id = :id
-        ORDER BY a.occurred_at ASC, a.created_at ASC, a.id ASC
+        SELECT lead_activity_id::text AS "leadActivityId", lead_id::text AS "leadId",
+               actor_nik AS "actorNik", actor_name AS "actorName", activity_type_code AS "activityTypeCode",
+               activity_type AS "activityType", status_code AS "statusCode", activity_result AS "activityResult",
+               status_after AS "statusAfter", status_class_code AS "statusClassCode",
+               next_action_date::text AS "nextActionDate", remarks, photo_keys AS "photoKeys",
+               visit_location AS "visitLocation", visit_lat AS "visitLat", visit_lng AS "visitLng",
+               occurred_at AS "occurredAt", created_at AS "createdAt"
+        FROM v_lead_activity_details WHERE lead_id=:id ORDER BY occurred_at,created_at,lead_activity_id
         """,
         Map.of("id", id),
         LeadRows::activity);
@@ -209,34 +102,13 @@ LEFT JOIN LATERAL (
   public List<LeadEventView> events(UUID id) {
     return jdbc.query(
         """
-        SELECT e.id::text AS "eventId",
-               e.lead_id::text AS "leadId",
-               et.code AS "eventTypeCode",
-               et.name AS "eventTypeName",
-               u.sales_account AS "actorNik",
-               COALESCE(u.full_name, 'System') AS "actorName",
-               prev_u.full_name AS "previousOwnerName",
-               prev_u.sales_account AS "previousOwnerSalesAccount",
-               new_u.full_name AS "newOwnerName",
-               new_u.sales_account AS "newOwnerSalesAccount",
-               st.name AS "newStatusName",
-               CASE sc.code
-                   WHEN 'CLOSED' THEN 'Closed'
-                   WHEN 'PENDING' THEN 'Pending'
-                   ELSE 'Open'
-               END AS "statusAfter",
-               e.remarks,
-               e.occurred_at AS "occurredAt",
-               e.created_at AS "createdAt"
-        FROM lead_events e
-        JOIN lead_event_types et ON et.id = e.event_type_id
-        LEFT JOIN users u ON u.id = e.actor_user_id
-        LEFT JOIN users prev_u ON prev_u.id = e.previous_owner_id
-        LEFT JOIN users new_u ON new_u.id = e.new_owner_id
-        LEFT JOIN statuses st ON st.id = e.new_status_id
-        LEFT JOIN status_classes sc ON sc.id = st.status_class_id
-        WHERE e.lead_id = :id
-        ORDER BY e.occurred_at ASC, e.created_at ASC, e.id ASC
+        SELECT event_id::text AS "eventId", lead_id::text AS "leadId", event_type_code AS "eventTypeCode",
+               event_type_name AS "eventTypeName", actor_nik AS "actorNik", actor_name AS "actorName",
+               previous_owner_name AS "previousOwnerName", previous_owner_sales_account AS "previousOwnerSalesAccount",
+               new_owner_name AS "newOwnerName", new_owner_sales_account AS "newOwnerSalesAccount",
+               new_status_name AS "newStatusName", status_after AS "statusAfter", remarks,
+               occurred_at AS "occurredAt", created_at AS "createdAt"
+        FROM v_lead_event_details WHERE lead_id=:id ORDER BY occurred_at,created_at,event_id
         """,
         Map.of("id", id),
         LeadRows::event);
@@ -245,26 +117,10 @@ LEFT JOIN LATERAL (
   public List<CommentView> comments(UUID id) {
     return jdbc.query(
         """
-        SELECT lc.id::text AS "leadCommentId",
-               lc.lead_id::text AS "leadId",
-               u.sales_account AS "authorNik",
-               u.full_name AS "authorName",
-               COALESCE(
-                   (SELECT p.name
-                    FROM user_assignments ua
-                    JOIN positions p ON p.id = ua.position_id
-                    WHERE ua.user_id = u.id
-                      AND ua.valid_from <= CURRENT_TIMESTAMP
-                      AND (ua.valid_until IS NULL OR ua.valid_until > CURRENT_TIMESTAMP)
-                    ORDER BY ua.is_primary DESC LIMIT 1),
-                   'Staff'
-               ) AS "authorRole",
-               lc.body AS "commentText",
-               lc.created_at AS "createdAt"
-        FROM lead_comments lc
-        JOIN users u ON u.id = lc.author_user_id
-        WHERE lc.lead_id = :id
-        ORDER BY lc.created_at DESC, lc.id DESC
+        SELECT lead_comment_id::text AS "leadCommentId", lead_id::text AS "leadId",
+               author_nik AS "authorNik", author_name AS "authorName", author_role AS "authorRole",
+               comment_text AS "commentText", created_at AS "createdAt"
+        FROM v_lead_comment_details WHERE lead_id=:id ORDER BY created_at DESC,lead_comment_id DESC
         """,
         Map.of("id", id),
         LeadRows::comment);
@@ -275,8 +131,8 @@ LEFT JOIN LATERAL (
         .addValue("query",query==null?"":query.trim(),Types.VARCHAR).addValue("customer",customer,Types.OTHER)
         .addValue("today",today,Types.DATE).addValue("offset",page*size).addValue("limit",size+1);
     String idFilter="";
-    if(ids!=null && !ids.isEmpty()) { params.addValue("ids",ids); idFilter=" AND l.id IN (:ids)"; }
-    String sql="WITH eligible AS ("+BASE_SQL+" WHERE l.assigned_to_user_id=:actor AND sc.code<>'CLOSED' AND (l.due_date IS NULL OR l.due_date>=:today) AND (l.expired_date IS NULL OR l.expired_date>=:today) AND (CAST(:customer AS uuid) IS NULL OR l.customer_id=:customer)"+idFilter+")"
+    if(ids!=null && !ids.isEmpty()) { params.addValue("ids",ids); idFilter=" AND l.lead_id IN (:ids)"; }
+    String sql="WITH eligible AS ("+BASE_SQL+" l WHERE l.assigned_to_user_id=:actor AND l.status_class_code<>'CLOSED' AND (l.due_date IS NULL OR l.due_date>=:today) AND (l.expired_date IS NULL OR l.expired_date>=:today) AND (CAST(:customer AS uuid) IS NULL OR l.customer_id=:customer)"+idFilter+")"
         + " , matched AS (SELECT \"customerId\",min(\"clientName\") AS name FROM eligible WHERE (\"clientName\" || ' ' || \"referenceNo\" || ' ' || product || ' ' || segment) ILIKE '%' || :query || '%' GROUP BY \"customerId\" ORDER BY name,\"customerId\" OFFSET :offset LIMIT :limit)"
         + " SELECT e.* FROM eligible e JOIN matched m ON m.\"customerId\"=e.\"customerId\" ORDER BY m.name,e.\"customerId\",e.\"actionedToday\",e.\"dueDate\",e.\"leadId\"";
     return jdbc.query(sql,params,LeadRows::lead);

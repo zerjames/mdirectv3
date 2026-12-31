@@ -13,6 +13,9 @@ final class LeadRows {
     return new LeadView(
         uuid(r, "leadId"),
         uuid(r, "customerId"),
+        uuid(r, "customerCategoryId"),
+        uuid(r, "segmentId"),
+        uuid(r, "productId"),
         r.getString("referenceNo"),
         r.getString("clientName"),
         r.getString("customerCategory"),

@@ -1,130 +1,52 @@
 package com.muamalat.mdirect.repository.user;
 
-import static com.muamalat.mdirect.jooq.generated.Tables.*;
-import static org.jooq.impl.DSL.*;
-
 import com.muamalat.mdirect.model.user.*;
 import java.util.*;
-import org.jooq.DSLContext;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public class UserRepository {
-  private final DSLContext dsl;
+  private final NamedParameterJdbcTemplate jdbc;
+  public UserRepository(NamedParameterJdbcTemplate jdbc) { this.jdbc = jdbc; }
 
-  public UserRepository(DSLContext dsl) {
-    this.dsl = dsl;
-  }
-
-  private UserAccount account(org.jooq.Record r) {
-    return new UserAccount(
-        r.get(USERS.ID),
-        r.get(USERS.USERNAME),
-        r.get(USERS.SALES_ACCOUNT),
-        r.get(USERS.FULL_NAME),
-        r.get(USERS.PASSWORD_HASH),
-        r.get(USERS.AVATAR_OBJECT_KEY),
-        Boolean.TRUE.equals(r.get(USERS.IS_ACTIVE)));
+  private UserAccount account(java.sql.ResultSet r,int rowNum) throws java.sql.SQLException {
+    return new UserAccount(r.getObject("id",UUID.class),r.getString("username"),r.getString("sales_account"),
+        r.getString("full_name"),r.getString("password_hash"),r.getString("avatar_object_key"),r.getBoolean("is_active"));
   }
 
   public Optional<UserAccount> activeByIdentifier(String identifier) {
-    var rows =
-        dsl.selectFrom(USERS)
-            .where(
-                USERS
-                    .IS_ACTIVE
-                    .isTrue()
-                    .and(
-                        lower(USERS.USERNAME)
-                            .eq(identifier.toLowerCase(Locale.ROOT))
-                            .or(
-                                lower(USERS.SALES_ACCOUNT)
-                                    .eq(identifier.toLowerCase(Locale.ROOT)))))
-            .limit(2)
-            .fetch(this::account);
-    return rows.size() == 1 ? Optional.of(rows.getFirst()) : Optional.empty();
+    var rows=jdbc.query("SELECT id,username,sales_account,full_name,password_hash,avatar_object_key,is_active FROM v_auth_user_accounts WHERE is_active AND (lower(username)=:key OR lower(sales_account)=:key) ORDER BY id LIMIT 2",Map.of("key",identifier.toLowerCase(Locale.ROOT)),this::account);
+    return rows.size()==1?Optional.of(rows.getFirst()):Optional.empty();
   }
-
   public Optional<UserAccount> active(UUID id) {
-    return dsl.selectFrom(USERS)
-        .where(USERS.ID.eq(id).and(USERS.IS_ACTIVE.isTrue()))
-        .fetchOptional(this::account);
+    return jdbc.query("SELECT id,username,sales_account,full_name,password_hash,avatar_object_key,is_active FROM v_auth_user_accounts WHERE id=:id AND is_active",Map.of("id",id),this::account).stream().findFirst();
   }
-
-  public Map<UUID, UserAccount> active(Collection<UUID> ids) {
-    if (ids.isEmpty()) return Map.of();
-    var result = new LinkedHashMap<UUID, UserAccount>();
-    dsl.selectFrom(USERS)
-        .where(USERS.ID.in(ids).and(USERS.IS_ACTIVE.isTrue()))
-        .orderBy(USERS.FULL_NAME, USERS.ID)
-        .fetch(this::account)
-        .forEach(u -> result.put(u.id(), u));
-    return result;
+  public Map<UUID,UserAccount> active(Collection<UUID> ids) {
+    if(ids.isEmpty())return Map.of(); var out=new LinkedHashMap<UUID,UserAccount>();
+    jdbc.query("SELECT id,username,sales_account,full_name,password_hash,avatar_object_key,is_active FROM v_auth_user_accounts WHERE id IN (:ids) AND is_active ORDER BY full_name,id",Map.of("ids",ids),this::account).forEach(u->out.put(u.id(),u)); return out;
   }
-
   public List<UUID> activeIds() {
-    return dsl.select(USERS.ID).from(USERS).where(USERS.IS_ACTIVE.isTrue()).fetch(USERS.ID);
+    return jdbc.query("SELECT id FROM v_auth_user_accounts WHERE is_active ORDER BY id",Map.of(),(r,n)->r.getObject("id",UUID.class));
   }
-
   public Optional<UUID> resolveKey(String key) {
-    try {
-      UUID id = UUID.fromString(key);
-      if (active(id).isPresent()) return Optional.of(id);
-    } catch (IllegalArgumentException ignored) {
-    }
+    try { UUID id=UUID.fromString(key); if(active(id).isPresent())return Optional.of(id); } catch(IllegalArgumentException ignored) { }
     return activeByIdentifier(key).map(UserAccount::id);
   }
-
-  public Map<UUID, List<String>> roles(Collection<UUID> ids) {
-    return dsl.select(USER_ROLES.USER_ID, ROLES.CODE)
-        .from(USER_ROLES)
-        .join(ROLES)
-        .on(ROLES.ID.eq(USER_ROLES.ROLE_ID))
-        .where(USER_ROLES.USER_ID.in(ids).and(ROLES.IS_ACTIVE.isTrue()))
-        .orderBy(ROLES.CODE)
-        .fetchGroups(USER_ROLES.USER_ID, ROLES.CODE);
+  public Map<UUID,List<String>> roles(Collection<UUID> ids) {
+    if(ids.isEmpty())return Map.of(); var out=new HashMap<UUID,List<String>>();
+    jdbc.query("SELECT user_id,code FROM v_user_roles WHERE user_id IN (:ids) ORDER BY code",Map.of("ids",ids),(r,n)->{out.computeIfAbsent(r.getObject("user_id",UUID.class),k->new ArrayList<>()).add(r.getString("code"));return null;}); return out;
   }
-
-  public Map<UUID, List<Target>> targets(Collection<UUID> ids) {
-    return dsl.select(
-            USER_TARGETS.USER_ID,
-            TARGETS.ID,
-            TARGETS.NAME,
-            TARGETS.TARGET_VALUE,
-            TARGETS.DESCRIPTION)
-        .from(USER_TARGETS)
-        .join(TARGETS)
-        .on(TARGETS.ID.eq(USER_TARGETS.TARGET_ID))
-        .where(USER_TARGETS.USER_ID.in(ids).and(TARGETS.IS_ACTIVE.isTrue()))
-        .orderBy(TARGETS.NAME)
-        .fetchGroups(
-            r -> r.get(USER_TARGETS.USER_ID),
-            r ->
-                new Target(
-                    r.get(TARGETS.ID),
-                    r.get(TARGETS.NAME),
-                    r.get(TARGETS.TARGET_VALUE),
-                    r.get(TARGETS.DESCRIPTION)));
+  public Map<UUID,List<Target>> targets(Collection<UUID> ids) {
+    if(ids.isEmpty())return Map.of(); var out=new HashMap<UUID,List<Target>>();
+    jdbc.query("SELECT user_id,target_id,name,target_value,description FROM v_user_targets WHERE user_id IN (:ids) ORDER BY name",Map.of("ids",ids),(r,n)->{out.computeIfAbsent(r.getObject("user_id",UUID.class),k->new ArrayList<>()).add(new Target(r.getObject("target_id",UUID.class),r.getString("name"),r.getBigDecimal("target_value"),r.getString("description")));return null;}); return out;
   }
-
-  public Map<UUID, Integer> unread(Collection<UUID> ids) {
-    return dsl.select(CONTENT_DELIVERIES.USER_ID, count())
-        .from(CONTENT_DELIVERIES)
-        .where(CONTENT_DELIVERIES.USER_ID.in(ids).and(CONTENT_DELIVERIES.IS_READ.isFalse()))
-        .groupBy(CONTENT_DELIVERIES.USER_ID)
-        .fetchMap(CONTENT_DELIVERIES.USER_ID, count());
+  public Map<UUID,Integer> unread(Collection<UUID> ids) {
+    if(ids.isEmpty())return Map.of(); var out=new HashMap<UUID,Integer>();
+    jdbc.query("SELECT user_id,unread_count FROM v_user_unread_counts WHERE user_id IN (:ids)",Map.of("ids",ids),(r,n)->{out.put(r.getObject("user_id",UUID.class),r.getInt("unread_count"));return null;}); return out;
   }
-
-  public Map<UUID, Integer> activeLeadCounts(Collection<UUID> ids) {
-    if (ids.isEmpty()) return Map.of();
-    return dsl.select(LEADS.ASSIGNED_TO_USER_ID, count())
-        .from(LEADS)
-        .join(STATUSES)
-        .on(STATUSES.ID.eq(LEADS.CURRENT_STATUS_ID))
-        .join(STATUS_CLASSES)
-        .on(STATUS_CLASSES.ID.eq(STATUSES.STATUS_CLASS_ID))
-        .where(LEADS.ASSIGNED_TO_USER_ID.in(ids).and(STATUS_CLASSES.CODE.ne("CLOSED")))
-        .groupBy(LEADS.ASSIGNED_TO_USER_ID)
-        .fetchMap(LEADS.ASSIGNED_TO_USER_ID, count());
+  public Map<UUID,Integer> activeLeadCounts(Collection<UUID> ids) {
+    if(ids.isEmpty())return Map.of(); var out=new HashMap<UUID,Integer>();
+    jdbc.query("SELECT user_id,active_lead_count FROM v_user_active_lead_counts WHERE user_id IN (:ids)",Map.of("ids",ids),(r,n)->{out.put(r.getObject("user_id",UUID.class),r.getInt("active_lead_count"));return null;}); return out;
   }
 }

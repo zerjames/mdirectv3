@@ -208,6 +208,12 @@ public class LeadService {
   }
 
   @Transactional
+  public LeadResponse update(UUID actor, UUID id, CreateLeadRequest request) {
+    leads.updateDetails(actor, id, request, LocalDate.now(clock), clock.instant());
+    return response(id);
+  }
+
+  @Transactional
   public ReassignResponse reassign(UUID actor, UUID id, ReassignRequest request) {
     JsonNode node =
         parseJson(

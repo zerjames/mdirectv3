@@ -58,6 +58,7 @@ interface MyLeadsPageProps {
   onQuickFilterChange?: (qf: MyLeadsQuickFilter) => void;
   onSummaryChange?: (total: number, totalAmount: number) => void;
   onNewLead: () => void;
+  followUpSignal?: number;
   onOpenLead: (leadId: string) => void;
   onBackToTeam?: () => void;
   onStaffLoaded?: (staff: User) => void;
@@ -158,6 +159,7 @@ export function MyLeadsPage({
   onQuickFilterChange,
   onSummaryChange,
   onNewLead,
+  followUpSignal,
   onOpenLead,
   onBackToTeam: _onBackToTeam,
   onStaffLoaded,
@@ -166,6 +168,7 @@ export function MyLeadsPage({
   const [activityCustomerId,setActivityCustomerId]=useState<string>();
   const [selectedLeadIds,setSelectedLeadIds]=useState<string[]>([]);
   const [channelFilter,setChannelFilter]=useState('ALL');
+  const followUpSignalSeen = useRef(followUpSignal || 0);
   const [board, setBoard] = useState<LeadBoardResponse>(EMPTY_BOARD);
   const [rmOptions, setRmOptions] = useState<AssignableRm[]>([]);
   const [loadingRms, setLoadingRms] = useState(false);
@@ -195,6 +198,7 @@ export function MyLeadsPage({
   const [reloadNonce, setReloadNonce] = useState<number>(0);
 
   useEffect(()=>{setSelectedLeadIds([]);},[mode,downlineNik,statusFilter,sourceFilter,channelFilter,quickFilter,datePreset,startDate,endDate,debouncedSearch]);
+  useEffect(()=>{if(followUpSignal !== undefined && followUpSignal !== followUpSignalSeen.current){followUpSignalSeen.current=followUpSignal;setActivityCustomerId(undefined);setActivityOpen(true);}},[followUpSignal]);
 
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
   const onStaffLoadedRef = useRef(onStaffLoaded);
@@ -692,8 +696,6 @@ export function MyLeadsPage({
     <div className="space-y-3.5 lg:space-y-4 min-w-0">
       {activityOpen && <BatchActivityModal initialIds={selectedLeadIds} initialCustomerId={activityCustomerId} onClose={()=>{setActivityOpen(false);setActivityCustomerId(undefined);}} onSaved={()=>{setActivityOpen(false);setActivityCustomerId(undefined);setSelectedLeadIds([]);setReloadNonce(n=>n+1);}} />}
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <label className="inline-flex h-[36px] items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-white px-3 text-[12px] font-medium text-[#374151]">Channel <select aria-label="Filter channel" className="bg-transparent text-[12px] text-[#374151] outline-none" value={channelFilter} onChange={e=>{setChannelFilter(e.target.value);setSelectedLeadIds([]);}}><option value="ALL">Semua</option><option value="KEBUN">Kebun</option><option value="NON_KEBUN">Non Kebun</option></select></label>
-        {mode==='my' && <button type="button" className="inline-flex h-[36px] items-center justify-center rounded-lg bg-[#5B2C91] px-3.5 text-[12px] font-semibold text-white hover:bg-[#4A1E7A]" onClick={()=>{setActivityCustomerId(undefined);setActivityOpen(true);}}>Follow-up{selectedLeadIds.length ? ` terpilih (${selectedLeadIds.length})` : ' beberapa lead'}</button>}
       </div>
       {mode === 'downline' && (
         <div className="hidden lg:flex lg:items-center justify-between gap-3">
@@ -1052,6 +1054,10 @@ export function MyLeadsPage({
                         ))}
                       </select>
                     </div>
+                    <div>
+                      <label htmlFor="myleads-channel-filter" className="block text-[11.5px] font-semibold text-[#4B5563] mb-1">Channel</label>
+                      <select id="myleads-channel-filter" value={channelFilter} onChange={e=>setChannelFilter(e.target.value)} className="w-full h-[36px] px-2 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827] focus:border-[#5B2C91] focus:outline-none"><option value="ALL">Semua Channel</option><option value="KEBUN">Kebun</option><option value="NON_KEBUN">Non Kebun</option></select>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5">
@@ -1384,6 +1390,10 @@ export function MyLeadsPage({
                       </option>
                     ))}
                   </select>
+                </div>
+                <div>
+                  <label htmlFor="myleads-channel-filter-mobile" className="block text-[12px] font-semibold text-[#4B5563] mb-1.5">Channel</label>
+                  <select id="myleads-channel-filter-mobile" value={channelFilter} onChange={e=>setChannelFilter(e.target.value)} className="w-full h-[42px] px-2.5 rounded-lg border border-[#D1D5DB] bg-white text-[12.5px] text-[#111827]"><option value="ALL">Semua Channel</option><option value="KEBUN">Kebun</option><option value="NON_KEBUN">Non Kebun</option></select>
                 </div>
               </div>
 

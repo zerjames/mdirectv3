@@ -7,6 +7,9 @@ import java.util.*;
 public record LeadView(
     UUID leadId,
     UUID customerId,
+    UUID customerCategoryId,
+    UUID segmentId,
+    UUID productId,
     String referenceNo,
     String clientName,
     String customerCategory,

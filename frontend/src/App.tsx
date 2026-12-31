@@ -321,6 +321,7 @@ export default function App() {
   );
   const [myLeadCount, setMyLeadCount] = useState<number>(0);
   const [myLeadsHeaderSummary, setMyLeadsHeaderSummary] = useState<string>('');
+  const [followUpSignal, setFollowUpSignal] = useState(0);
   const [todayAttendance, setTodayAttendance] = useState<AttendanceRecord | null>(null);
   const [checkInLocationName, setCheckInLocationName] = useState<string>('');
   const [workSchedule, setWorkSchedule] = useState<WorkSchedule>(DEFAULT_WORK_SCHEDULE);
@@ -624,6 +625,8 @@ export default function App() {
       }
       headerAction={
         page === 'my-leads' ? (
+          <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setFollowUpSignal(n => n + 1)} className="h-[38px] px-3 rounded-lg border border-[#DDD6FE] bg-white text-[#5B2C91] text-[12px] font-semibold inline-flex items-center justify-center">+ Follow-up</button>
           <button
             type="button"
             onClick={() =>
@@ -641,6 +644,7 @@ export default function App() {
             <Plus className="w-4 h-4 shrink-0" />
             <span>Lead baru</span>
           </button>
+          </div>
         ) : page === 'downline-leads' ? (
           <button
             type="button"
@@ -750,6 +754,7 @@ export default function App() {
           user={user}
           initialQuickFilter={myLeadsQuickFilter}
           onSummaryChange={handleMyLeadsSummaryChange}
+          followUpSignal={followUpSignal}
           onQuickFilterChange={(qf) => {
             setMyLeadsQuickFilter(qf);
             const nextState: RouteState = {

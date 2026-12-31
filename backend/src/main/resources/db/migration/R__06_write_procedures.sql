@@ -174,11 +174,12 @@ BEGIN
 
     INSERT INTO leads (
         customer_id, segment_id, product_id, organization_unit_id, lead_type_id,
-        created_by, assigned_to_user_id, current_status_id,
+        created_by, assigned_to_user_id, current_status_id, source_lead_id,
         amount, currency_code, due_date, expired_date, remarks
     ) VALUES (
         v_customer_id, v_seg_id, v_prod_id, v_unit_id, v_type_id,
         p_actor, p_actor, v_open_status_id,
+        (SELECT id FROM source_lead WHERE code=CASE WHEN EXISTS(SELECT 1 FROM lead_types WHERE id=v_type_id AND UPPER(code)='CAMPAIGN') THEN 'campaign' ELSE 'own_lead' END),
         COALESCE(p_amount, 0), UPPER(COALESCE(NULLIF(BTRIM(p_currency_code), ''), 'IDR')),
         v_today + 7, v_today + 30, NULLIF(BTRIM(COALESCE(p_remarks, '')), '')
     )
@@ -481,6 +482,7 @@ BEGIN
     UPDATE leads
     SET assigned_to_user_id = v_target_id,
         organization_unit_id = v_target_unit_id,
+        source_lead_id = (SELECT id FROM source_lead WHERE code = 'refer_lead'),
         updated_at = v_now
     WHERE id = p_lead_id;
 
@@ -614,6 +616,7 @@ BEGIN
         UPDATE leads l
         SET assigned_to_user_id = v_target_id,
             organization_unit_id = v_target_unit_id,
+            source_lead_id = (SELECT id FROM source_lead WHERE code = 'refer_lead'),
             updated_at = v_now
         FROM locked lk
         WHERE l.id = lk.id

@@ -1,7 +1,7 @@
 package com.muamalat.mdirect.repository.attendance;
 
 import static com.muamalat.mdirect.jooq.generated.Tables.*;
-import static org.jooq.impl.DSL.upper;
+import static com.muamalat.mdirect.repository.JdbcRows.uuid;
 
 import com.muamalat.mdirect.model.attendance.*;
 import com.muamalat.mdirect.repository.PgErrors;
@@ -24,24 +24,10 @@ public class AttendanceRepository {
   }
 
   public Map<UUID, AttendanceView> today(Collection<UUID> users, LocalDate date) {
-    return dsl.select(ATTENDANCE.fields())
-        .select(WORK_MODES.CODE, WORK_MODES.NAME)
-        .from(ATTENDANCE)
-        .join(WORK_MODES)
-        .on(WORK_MODES.ID.eq(ATTENDANCE.WORK_MODE_ID))
-        .where(ATTENDANCE.USER_ID.in(users).and(ATTENDANCE.BUSINESS_DATE.eq(date)))
-        .fetchMap(
-            r -> r.get(ATTENDANCE.USER_ID),
-            r ->
-                new AttendanceView(
-                    r.get(ATTENDANCE.ID),
-                    r.get(ATTENDANCE.BUSINESS_DATE),
-                    r.get(ATTENDANCE.WORK_MODE_ID),
-                    r.get(WORK_MODES.CODE),
-                    r.get(WORK_MODES.NAME),
-                    r.get(ATTENDANCE.LEAVE_REQUEST_ID),
-                    r.get(ATTENDANCE.CREATED_AT).toInstant(),
-                    r.get(ATTENDANCE.UPDATED_AT).toInstant(),r.get(ATTENDANCE.LATITUDE),r.get(ATTENDANCE.LONGITUDE),r.get(ATTENDANCE.LOCATION_NAME)));
+    if(users.isEmpty())return Map.of(); var out=new HashMap<UUID,AttendanceView>();
+    jdbc.query("SELECT attendance_id,user_id,business_date,work_mode_id,work_mode_code,work_mode_name,leave_request_id,checked_in_at,updated_at,latitude,longitude,location_name FROM v_attendance_enriched WHERE user_id IN (:users) AND business_date=:date",new MapSqlParameterSource("users",users).addValue("date",date),(r,n)->{
+      out.put(uuid(r,"user_id"),new AttendanceView(uuid(r,"attendance_id"),r.getDate("business_date").toLocalDate(),uuid(r,"work_mode_id"),r.getString("work_mode_code"),r.getString("work_mode_name"),uuid(r,"leave_request_id"),r.getTimestamp("checked_in_at").toInstant(),r.getTimestamp("updated_at").toInstant(),(Double)r.getObject("latitude"),(Double)r.getObject("longitude"),r.getString("location_name")));return null;
+    }); return out;
   }
 
   public int insertIfAbsent(UUID user, LocalDate date, UUID mode, UUID leave) {
@@ -56,54 +42,17 @@ public class AttendanceRepository {
   }
 
   public Optional<UUID> approvedLeave(UUID user, LocalDate date) {
-    return dsl.select(LEAVE_REQUESTS.ID)
-        .from(LEAVE_REQUESTS)
-        .join(LEAVE_STATUSES)
-        .on(LEAVE_STATUSES.ID.eq(LEAVE_REQUESTS.STATUS_ID))
-        .where(
-            LEAVE_REQUESTS
-                .APPLICANT_USER_ID
-                .eq(user)
-                .and(LEAVE_STATUSES.CODE.eq("APPROVED"))
-                .and(LEAVE_REQUESTS.START_DATE.le(date))
-                .and(LEAVE_REQUESTS.END_DATE.ge(date)))
-        .orderBy(LEAVE_REQUESTS.DECIDED_AT.desc().nullsLast(), LEAVE_REQUESTS.ID)
-        .limit(1)
-        .fetchOptional(LEAVE_REQUESTS.ID);
+    return jdbc.query("SELECT leave_request_id FROM v_leave_requests_enriched WHERE applicant_user_id=:user AND status_code='APPROVED' AND start_date<=:date AND end_date>=:date ORDER BY decided_at DESC NULLS LAST,leave_request_id LIMIT 1",new MapSqlParameterSource("user",user).addValue("date",date),(r,n)->uuid(r,"leave_request_id")).stream().findFirst();
   }
 
   public Set<UUID> approvedLeaveUsers(Collection<UUID> users, LocalDate date) {
-    if (users.isEmpty()) return Set.of();
-    return new HashSet<>(
-        dsl.selectDistinct(LEAVE_REQUESTS.APPLICANT_USER_ID)
-            .from(LEAVE_REQUESTS)
-            .join(LEAVE_STATUSES)
-            .on(LEAVE_STATUSES.ID.eq(LEAVE_REQUESTS.STATUS_ID))
-            .where(
-                LEAVE_REQUESTS
-                    .APPLICANT_USER_ID
-                    .in(users)
-                    .and(LEAVE_STATUSES.CODE.eq("APPROVED"))
-                    .and(LEAVE_REQUESTS.START_DATE.le(date))
-                    .and(LEAVE_REQUESTS.END_DATE.ge(date)))
-            .fetch(LEAVE_REQUESTS.APPLICANT_USER_ID));
+    if(users.isEmpty())return Set.of();
+    return new HashSet<>(jdbc.query("SELECT DISTINCT applicant_user_id FROM v_leave_requests_enriched WHERE applicant_user_id IN (:users) AND status_code='APPROVED' AND start_date<=:date AND end_date>=:date",new MapSqlParameterSource("users",users).addValue("date",date),(r,n)->uuid(r,"applicant_user_id")));
   }
 
   public boolean isOnLeaveOnDate(UUID user, LocalDate date) {
-    boolean cutiAttendance =
-        dsl.fetchExists(
-            dsl.selectOne()
-                .from(ATTENDANCE)
-                .join(WORK_MODES)
-                .on(WORK_MODES.ID.eq(ATTENDANCE.WORK_MODE_ID))
-                .where(
-                    ATTENDANCE
-                        .USER_ID
-                        .eq(user)
-                        .and(ATTENDANCE.BUSINESS_DATE.eq(date))
-                        .and(upper(WORK_MODES.CODE).in("CUTI", "LEAVE"))));
-    if (cutiAttendance) return true;
-    return approvedLeave(user, date).isPresent();
+    Boolean cuti=jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM v_attendance_enriched WHERE user_id=:user AND business_date=:date AND upper(work_mode_code) IN ('CUTI','LEAVE'))",new MapSqlParameterSource("user",user).addValue("date",date),Boolean.class);
+    return Boolean.TRUE.equals(cuti)||approvedLeave(user,date).isPresent();
   }
 
   public String checkInViaDb(UUID actor, String workMode, LocalDate today, Double lat, Double lng, String location) {

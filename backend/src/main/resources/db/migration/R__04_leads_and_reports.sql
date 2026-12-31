@@ -84,155 +84,34 @@ BEGIN
         SELECT user_id FROM fn_actor_monitored_users(p_actor)
     ),
     owner_scoped AS (
-        SELECT
-            l.id AS lead_id,
-            c.id AS customer_id,
-            c.reference_no,
-            c.name AS client_name,
-            c.avatar_object_key AS customer_avatar_object_key,
-            cc.name AS customer_category,
-            cc.code AS customer_category_code,
-            lt.name AS leads_type,
-            lt.code AS lead_type_code,
-            src.id AS source_lead_id, src.name AS source, src.code AS source_code,
-            ch.id AS channel_id, ch.name AS channel, ch.code AS channel_code,
-            seg.name AS segment,
-            seg.code AS segment_code,
-            p.name AS product,
-            p.code AS product_code,
-            ou.id AS unit_id,
-            ou.code AS unit_code,
-            ou.name AS unit_name,
-            ou.region AS unit_region,
-            l.amount,
-            l.currency_code,
-            CASE sc.code
-                WHEN 'CLOSED' THEN 'Closed'
-                WHEN 'PENDING' THEN 'Pending'
-                ELSE 'Open'
-            END AS status,
-            sc.code AS status_class_code,
-            st.code AS status_code,
-            st.name AS status_name,
-            LOWER(st.outcome_type) AS outcome_type,
-            COALESCE(
-                NULLIF(BTRIM(st.outcome_label), ''),
-                CASE LOWER(st.outcome_type)
-                    WHEN 'system' THEN 'Closed By System'
-                    WHEN 'won' THEN 'Berhasil Closing'
-                    ELSE 'Tidak Lanjut'
-                END
-            ) AS outcome_label,
-            (sc.code = 'CLOSED' AND st.outcome_type = 'WON') AS is_closed_won,
-            (sc.code = 'CLOSED' AND st.outcome_type = 'SYSTEM') AS is_closed_by_system,
-            (sc.code <> 'CLOSED' AND l.due_date IS NOT NULL AND l.due_date < v_today) AS is_overdue,
-            CASE
-                WHEN sc.code <> 'CLOSED' AND l.due_date IS NOT NULL AND l.due_date < v_today
-                    THEN GREATEST(0, (v_today - l.due_date))::int
-                ELSE 0
-            END AS overdue_days,
-            (
-                cc.is_priority
-                OR p.name ~* '(prioritas|priority)'
-                OR seg.name ~* '(prioritas|priority)'
-                OR lt.name ~* '(prioritas|priority)'
-            ) AS is_priority_customer,
-            l.due_date,
-            l.expired_date,
-            l.closed_at,
-            COALESCE(l.remarks, '') AS remarks,
-            u.id AS owner_user_id,
-            u.sales_account AS owner_nik,
-            u.full_name AS owner_name,
-            EXISTS (
-                SELECT 1
-                FROM lead_activities la_t
-                JOIN activities a_t ON a_t.id = la_t.activity_id
-                WHERE la_t.lead_id = l.id
-                  AND (a_t.occurred_at AT TIME ZONE 'Asia/Jakarta')::date = COALESCE(v_end,v_today)
-            ) AS actioned_today,
-            COALESCE(
-                fn_sanitize_location(vis.location_address),
-                CASE WHEN vis.latitude IS NOT NULL AND vis.longitude IS NOT NULL THEN 'Lokasi Visit Terverifikasi' ELSE NULL END
-            ) AS last_visit_location,
-            vis.latitude::double precision AS last_visit_lat,
-            vis.longitude::double precision AS last_visit_lng,
-            COALESCE(
-                last_act.summary,
-                CASE WHEN sc.code = 'CLOSED' THEN 'Closed — ' || st.name ELSE 'System — Lead Dibuat' END
-            ) AS last_activity_summary,
-            COALESCE(act_stats.photo_count, 0)::int AS photo_count,
-            COALESCE(cmt_stats.comment_count, 0)::int AS comment_count,
-            CASE WHEN sc.code = 'CLOSED' THEN st.name ELSE NULL END AS closed_result,
-            l.created_at,
+        SELECT l.lead_id,l.customer_id,l.reference_no,l.client_name,l.customer_avatar_object_key,
+            l.customer_category,l.customer_category_code,l.leads_type,l.lead_type_code,
+            l.source_lead_id,l.source,l.source_code,l.channel_id,l.channel,l.channel_code,
+            l.segment,l.segment_code,l.product,l.product_code,l.organization_unit_id AS unit_id,
+            l.unit_code,l.unit_name,l.unit_region,l.amount,l.currency_code,l.status,l.status_class_code,
+            l.status_code,l.status_name,lower(l.outcome_type) AS outcome_type,
+            COALESCE(NULLIF(BTRIM(l.outcome_label),''),CASE lower(l.outcome_type)
+              WHEN 'system' THEN 'Closed By System' WHEN 'won' THEN 'Berhasil Closing' ELSE 'Tidak Lanjut' END) AS outcome_label,
+            l.is_closed_won,l.is_closed_by_system,
+            (l.status_class_code<>'CLOSED' AND l.due_date IS NOT NULL AND l.due_date<v_today) AS is_overdue,
+            CASE WHEN l.status_class_code<>'CLOSED' AND l.due_date IS NOT NULL AND l.due_date<v_today THEN GREATEST(0,v_today-l.due_date)::int ELSE 0 END AS overdue_days,
+            l.is_priority_customer,l.due_date,l.expired_date,l.closed_at,l.remarks,
+            l.assigned_to_user_id AS owner_user_id,l.owner_sales_account AS owner_nik,l.owner_name,
+            EXISTS(SELECT 1 FROM v_lead_activity_details la WHERE la.lead_id=l.lead_id
+              AND (la.occurred_at AT TIME ZONE 'Asia/Jakarta')::date=COALESCE(v_end,v_today)) AS actioned_today,
+            COALESCE(fn_sanitize_location(l.last_visit_location),CASE WHEN l.last_visit_lat IS NOT NULL AND l.last_visit_lng IS NOT NULL THEN 'Lokasi Visit Terverifikasi' END) AS last_visit_location,
+            l.last_visit_lat,l.last_visit_lng,l.last_activity_summary,l.photo_count,l.comment_count,l.closed_result,l.created_at,
             (l.created_at AT TIME ZONE 'Asia/Jakarta')::date AS created_key,
-            COALESCE(
-                (l.closed_at AT TIME ZONE 'Asia/Jakarta')::date,
-                CASE WHEN EXISTS (
-                    SELECT 1 FROM lead_activities la_t JOIN activities a_t ON a_t.id = la_t.activity_id
-                    WHERE la_t.lead_id = l.id AND (a_t.occurred_at AT TIME ZONE 'Asia/Jakarta')::date = v_today
-                ) THEN v_today ELSE NULL END,
-                l.due_date,
-                (l.created_at AT TIME ZONE 'Asia/Jakarta')::date
-            ) AS closed_key
-        FROM leads l
-        JOIN customers c ON c.id = l.customer_id
-        JOIN customer_categories cc ON cc.id = c.customer_category_id
-        JOIN segments seg ON seg.id = l.segment_id
-        JOIN products p ON p.id = l.product_id
-        JOIN organization_units ou ON ou.id = l.organization_unit_id
-        JOIN lead_types lt ON lt.id = l.lead_type_id
-        JOIN lead_channels ch ON ch.id=l.channel_id
-        LEFT JOIN source_lead src ON src.id=l.source_lead_id
-        JOIN users u ON u.id = l.assigned_to_user_id
-        JOIN statuses st ON st.id = l.current_status_id
-        JOIN status_classes sc ON sc.id = st.status_class_id
-        LEFT JOIN LATERAL (
-            SELECT a.location_address, a.latitude, a.longitude
-            FROM lead_activities la
-            JOIN activities a ON a.id = la.activity_id
-            WHERE la.lead_id = l.id
-              AND (a.latitude IS NOT NULL OR NULLIF(BTRIM(COALESCE(a.location_address, '')), '') IS NOT NULL)
-            ORDER BY a.occurred_at DESC, a.created_at DESC
-            LIMIT 1
-        ) vis ON TRUE
-        LEFT JOIN LATERAL (
-            SELECT atype.name || ' — ' || ast.name AS summary
-            FROM lead_activities la
-            JOIN activities a ON a.id = la.activity_id
-            JOIN activity_types atype ON atype.id = a.activity_type_id
-            JOIN statuses ast ON ast.id = la.status_id
-            WHERE la.lead_id = l.id
-            ORDER BY a.occurred_at DESC, a.created_at DESC
-            LIMIT 1
-        ) last_act ON TRUE
-        LEFT JOIN LATERAL (
-            SELECT COALESCE(SUM(COALESCE(array_length(a.photo_keys, 1), 0)), 0)::int AS photo_count
-            FROM lead_activities la
-            JOIN activities a ON a.id = la.activity_id
-            WHERE la.lead_id = l.id
-        ) act_stats ON TRUE
-        LEFT JOIN LATERAL (
-            SELECT COUNT(*)::int AS comment_count
-            FROM lead_comments lc
-            WHERE lc.lead_id = l.id
-        ) cmt_stats ON TRUE
-        WHERE (
-            (v_scope = 'my' AND l.assigned_to_user_id = p_actor)
-            OR (
-                v_scope = 'downline'
-                AND p_member_id IS NOT NULL
-                AND l.assigned_to_user_id = p_member_id
-                AND (p_member_id = p_actor OR p_member_id IN (SELECT user_id FROM monitored))
-            )
-            OR (
-                v_scope = 'team'
-                AND (
-                    l.assigned_to_user_id IN (SELECT user_id FROM owner_ids)
-                    OR l.organization_unit_id IN (SELECT unit_id FROM scoped_units)
-                )
-            )
-        )
+            COALESCE((l.closed_at AT TIME ZONE 'Asia/Jakarta')::date,
+              CASE WHEN EXISTS(SELECT 1 FROM v_lead_activity_details la WHERE la.lead_id=l.lead_id
+                AND (la.occurred_at AT TIME ZONE 'Asia/Jakarta')::date=v_today) THEN v_today ELSE NULL END,
+              l.due_date,(l.created_at AT TIME ZONE 'Asia/Jakarta')::date) AS closed_key
+        FROM v_leads_enriched l
+        WHERE ((v_scope='my' AND l.assigned_to_user_id=p_actor)
+          OR (v_scope='downline' AND p_member_id IS NOT NULL AND l.assigned_to_user_id=p_member_id
+              AND (p_member_id=p_actor OR p_member_id IN (SELECT user_id FROM monitored)))
+          OR (v_scope='team' AND (l.assigned_to_user_id IN (SELECT user_id FROM owner_ids)
+              OR l.organization_unit_id IN (SELECT unit_id FROM scoped_units))))
     ),
     business_scoped AS (
         SELECT * FROM owner_scoped os WHERE
@@ -480,8 +359,8 @@ BEGIN
                 'region', vp.region,
                 'attendanceToday', CASE
                     WHEN EXISTS (
-                        SELECT 1 FROM leave_requests lr JOIN leave_statuses ls ON ls.id = lr.status_id
-                        WHERE lr.applicant_user_id = vp.user_id AND ls.code = 'APPROVED'
+                        SELECT 1 FROM v_leave_requests_enriched lr
+                        WHERE lr.applicant_user_id = vp.user_id AND lr.status_code = 'APPROVED'
                           AND lr.start_date <= v_today AND lr.end_date >= v_today
                     ) THEN 'CUTI'
                     ELSE vp.attendance_today
@@ -489,8 +368,8 @@ BEGIN
                 'onLeave', (
                     LOWER(COALESCE(vp.attendance_today, '')) IN ('cuti', 'leave')
                     OR EXISTS (
-                        SELECT 1 FROM leave_requests lr JOIN leave_statuses ls ON ls.id = lr.status_id
-                        WHERE lr.applicant_user_id = vp.user_id AND ls.code = 'APPROVED'
+                        SELECT 1 FROM v_leave_requests_enriched lr
+                        WHERE lr.applicant_user_id = vp.user_id AND lr.status_code = 'APPROVED'
                           AND lr.start_date <= v_today AND lr.end_date >= v_today
                     )
                 )

@@ -88,6 +88,29 @@ public class LeadRepository {
     }
   }
 
+  public void updateDetails(UUID actor, UUID leadId, com.muamalat.mdirect.dto.request.lead.CreateLeadRequest request, LocalDate today, Instant now) {
+    try {
+      jdbc.queryForObject(
+          "SELECT fn_update_lead_details(:actor,:leadId,:referenceNo,:clientName,:category,:segment,:product,:channel,:amount,:currency,:remarks,:today,:now)::text",
+          new MapSqlParameterSource().addValue("actor", actor, Types.OTHER)
+              .addValue("leadId", leadId, Types.OTHER)
+              .addValue("referenceNo", request.referenceNo(), Types.VARCHAR)
+              .addValue("clientName", request.clientName(), Types.VARCHAR)
+              .addValue("category", request.customerCategoryId(), Types.OTHER)
+              .addValue("segment", request.segmentId(), Types.OTHER)
+              .addValue("product", request.productId(), Types.OTHER)
+              .addValue("channel", request.channelId(), Types.OTHER)
+              .addValue("amount", request.amount(), Types.NUMERIC)
+              .addValue("currency", request.currencyCode(), Types.VARCHAR)
+              .addValue("remarks", request.remarks(), Types.VARCHAR)
+              .addValue("today", today, Types.DATE)
+              .addValue("now", now.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE),
+          String.class);
+    } catch (DataAccessException e) {
+      throw PgErrors.translate(e);
+    }
+  }
+
   public String reassignLeadJson(
       UUID actor, UUID leadId, String targetUserKey, String reason, Instant now) {
     var params =

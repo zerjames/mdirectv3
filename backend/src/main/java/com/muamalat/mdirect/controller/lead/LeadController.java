@@ -92,6 +92,12 @@ public class LeadController {
     return service.create(UUID.fromString(actor.getName()), request);
   }
 
+  @PutMapping("/{leadId}")
+  @Operation(summary = "Ubah data nasabah dan lead produk")
+  public LeadResponse update(Authentication actor, @PathVariable UUID leadId, @Valid @RequestBody CreateLeadRequest request) {
+    return service.update(UUID.fromString(actor.getName()), leadId, request);
+  }
+
   @GetMapping("/{leadId}")
   @Operation(summary = "Detail lead, aktivitas, pipeline, dan komentar")
   public LeadDetailResponse detail(Authentication actor, @PathVariable UUID leadId) {
