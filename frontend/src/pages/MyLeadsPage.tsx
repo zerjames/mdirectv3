@@ -894,6 +894,8 @@ export function MyLeadsPage({
         <BatchActivityModal
           initialIds={selectedLeadIds}
           initialCustomerId={activityCustomerId}
+          rmName={user?.name || user?.salesAccount}
+          workSchedule={user?.workSchedule}
           onClose={() => {
             setActivityOpen(false);
             setActivityCustomerId(undefined);

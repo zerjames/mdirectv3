@@ -14,8 +14,18 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { api, Lead, LeadSelectionResponse, MasterData, isAbortError } from '../api';
-import { getDateKeyInTimeZone } from '../utils/displayFormat';
+import { api, Lead, LeadSelectionResponse, MasterData, WorkSchedule, isAbortError } from '../api';
+import {
+  getDateKeyInTimeZone,
+  resolveWorkSchedule,
+  sanitizeLocationDisplay,
+} from '../utils/displayFormat';
+import {
+  formatPhotoKB,
+  ProcessedPhotoResult,
+  processVisitPhoto,
+} from '../utils/photoProcessor';
+import { CameraCaptureModal } from './CameraCaptureModal';
 import { CustomerLeadCard, groupCustomerLeads } from './CustomerLeadCard';
 
 type Selected = {
@@ -25,14 +35,36 @@ type Selected = {
   remarks: string;
 };
 
+type ProcessedPhotoEntry = {
+  file: File;
+  originalSize: number;
+  compressedSize: number;
+  url: string;
+};
+
+export interface InitialVisitLocation {
+  latitude: number;
+  longitude: number;
+  accuracy?: number | null;
+  locationName?: string;
+}
+
 export function BatchActivityModal({
   initialIds = [],
   initialCustomerId,
+  rmName,
+  customerLabel,
+  workSchedule,
+  initialLocation,
   onClose,
   onSaved,
 }: {
   initialIds?: string[];
   initialCustomerId?: string;
+  rmName?: string;
+  customerLabel?: string;
+  workSchedule?: WorkSchedule | null;
+  initialLocation?: InitialVisitLocation | null;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -55,12 +87,36 @@ export function BatchActivityModal({
   const [type, setType] = useState('');
   const [description, setDescription] = useState('');
   const [sharedActivityOpen, setSharedActivityOpen] = useState(true);
-  const [photos, setPhotos] = useState<File[]>([]);
-  const [location, setLocation] = useState<{
-    latitude: number;
-    longitude: number;
-    locationName: string;
-  }>();
+  const [photos, setPhotos] = useState<ProcessedPhotoEntry[]>([]);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [photoProcessing, setPhotoProcessing] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const [location, setLocation] = useState<
+    | {
+        latitude: number;
+        longitude: number;
+        accuracy?: number | null;
+        locationName: string;
+      }
+    | undefined
+  >(() =>
+    initialLocation
+      ? {
+          latitude: initialLocation.latitude,
+          longitude: initialLocation.longitude,
+          accuracy:
+            typeof initialLocation.accuracy === 'number' &&
+            Number.isFinite(initialLocation.accuracy) &&
+            initialLocation.accuracy > 0
+              ? initialLocation.accuracy
+              : null,
+          locationName: sanitizeLocationDisplay(
+            initialLocation.locationName,
+            'Lokasi Visit Terverifikasi'
+          ),
+        }
+      : undefined
+  );
   const [gpsBusy, setGpsBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -68,24 +124,115 @@ export function BatchActivityModal({
   const cartRef = useRef<HTMLElement>(null);
   const modalRef = useRef<HTMLFormElement>(null);
   const savingRef = useRef(false);
+  const cameraOpenRef = useRef(false);
+  const photosRef = useRef<ProcessedPhotoEntry[]>([]);
   savingRef.current = saving;
+  cameraOpenRef.current = cameraOpen;
+  photosRef.current = photos;
 
-  const today = getDateKeyInTimeZone(new Date(), 'Asia/Jakarta');
+  const branchSchedule = useMemo(
+    () => resolveWorkSchedule(workSchedule ? { workSchedule } : null, master),
+    [workSchedule, master]
+  );
+  const today = getDateKeyInTimeZone(new Date(), branchSchedule.timezone);
   const selectedActivity = master?.activities.find((a) => a.activityId === type);
-  const requiresGps = selectedActivity?.requiresGeotag;
+  const requiresGps = Boolean(selectedActivity?.requiresGeotag);
   const selectedIds = selected.map((s) => s.lead.leadId);
   const selectedGroups = groupCustomerLeads(selected.map((s) => s.lead));
 
-  const photoPreviews = useMemo(
-    () => photos.map((file) => ({ file, url: URL.createObjectURL(file) })),
+  const cleanLocationName = location?.locationName
+    ? sanitizeLocationDisplay(location.locationName, 'Lokasi Visit Terverifikasi')
+    : '';
+
+  useEffect(() => {
+    if (!initialLocation) return;
+    const nextLoc = {
+      latitude: initialLocation.latitude,
+      longitude: initialLocation.longitude,
+      accuracy:
+        typeof initialLocation.accuracy === 'number' &&
+        Number.isFinite(initialLocation.accuracy) &&
+        initialLocation.accuracy > 0
+          ? initialLocation.accuracy
+          : null,
+      locationName: sanitizeLocationDisplay(
+        initialLocation.locationName,
+        'Lokasi Visit Terverifikasi'
+      ),
+    };
+    setLocation((current) => {
+      if (!current) return nextLoc;
+      if (
+        current.latitude === nextLoc.latitude &&
+        current.longitude === nextLoc.longitude &&
+        current.locationName === 'Lokasi Visit Terverifikasi' &&
+        nextLoc.locationName !== 'Lokasi Visit Terverifikasi'
+      ) {
+        return {
+          ...current,
+          accuracy: current.accuracy ?? nextLoc.accuracy,
+          locationName: nextLoc.locationName,
+        };
+      }
+      return current;
+    });
+  }, [initialLocation]);
+
+  const photoMetadata = useMemo(() => {
+    const resolvedCustomer =
+      selectedGroups.length === 1
+        ? selectedGroups[0].clientName
+        : selectedGroups.length > 1
+        ? `${selectedGroups[0].clientName} (+${selectedGroups.length - 1} nasabah)`
+        : customerLabel || '';
+    const resolvedRm =
+      rmName || selected[0]?.lead.ownerName || selected[0]?.lead.ownerNik || '';
+    return {
+      locationName: cleanLocationName,
+      latitude: location?.latitude ?? null,
+      longitude: location?.longitude ?? null,
+      accuracy: location?.accuracy ?? null,
+      rmName: resolvedRm,
+      customerName: resolvedCustomer,
+      timeZone: branchSchedule.timezone,
+      timeZoneLabel: branchSchedule.timezoneLabel,
+    };
+  }, [
+    selectedGroups,
+    customerLabel,
+    rmName,
+    selected,
+    cleanLocationName,
+    location?.latitude,
+    location?.longitude,
+    location?.accuracy,
+    branchSchedule.timezone,
+    branchSchedule.timezoneLabel,
+  ]);
+
+  const totalCompressedBytes = useMemo(
+    () => photos.reduce((sum, item) => sum + item.compressedSize, 0),
     [photos]
   );
 
+  // Clear visit photos automatically if user switches to a non-face-to-face activity (e.g. Call)
+  useEffect(() => {
+    if (!requiresGps) {
+      setCameraOpen(false);
+      setPhotoError('');
+      setPhotos((old) => {
+        if (!old.length) return old;
+        old.forEach((p) => URL.revokeObjectURL(p.url));
+        return [];
+      });
+    }
+  }, [requiresGps]);
+
   useEffect(() => {
     return () => {
-      photoPreviews.forEach((p) => URL.revokeObjectURL(p.url));
+      photosRef.current.forEach((p) => URL.revokeObjectURL(p.url));
     };
-  }, [photoPreviews]);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -139,6 +286,7 @@ export function BatchActivityModal({
     document.body.style.overflow = 'hidden';
 
     function keydown(e: KeyboardEvent) {
+      if (cameraOpenRef.current) return;
       if (e.key === 'Escape' && !savingRef.current) onClose();
       if (e.key === 'Tab' && modalRef.current) {
         const nodes = [
@@ -243,6 +391,64 @@ export function BatchActivityModal({
     });
   }
 
+  async function handleGalleryFiles(fileList: FileList | null) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    setPhotoProcessing(true);
+    setPhotoError('');
+    try {
+      const processed: ProcessedPhotoEntry[] = [];
+      for (const file of files) {
+        const res = await processVisitPhoto(file, {
+          ...photoMetadata,
+          capturedAt: new Date(),
+        });
+        processed.push({
+          file: res.file,
+          originalSize: res.originalSize,
+          compressedSize: res.compressedSize,
+          url: URL.createObjectURL(res.file),
+        });
+      }
+      setPhotos((old) => [...old, ...processed]);
+    } catch (err) {
+      setPhotoError(
+        err instanceof Error ? err.message : 'Gagal memproses dan mengompres foto.'
+      );
+    } finally {
+      setPhotoProcessing(false);
+    }
+  }
+
+  function handleCameraConfirm(res: ProcessedPhotoResult) {
+    setPhotos((old) => [
+      ...old,
+      {
+        file: res.file,
+        originalSize: res.originalSize,
+        compressedSize: res.compressedSize,
+        url: URL.createObjectURL(res.file),
+      },
+    ]);
+    setPhotoError('');
+    setCameraOpen(false);
+  }
+
+  function removePhotoAt(index: number) {
+    setPhotos((old) => {
+      const target = old[index];
+      if (target) URL.revokeObjectURL(target.url);
+      return old.filter((_, i) => i !== index);
+    });
+  }
+
+  function clearAllPhotos() {
+    setPhotos((old) => {
+      old.forEach((p) => URL.revokeObjectURL(p.url));
+      return [];
+    });
+  }
+
   function detectLocation() {
     setGpsError('');
     setLocation(undefined);
@@ -253,7 +459,11 @@ export function BatchActivityModal({
     setGpsBusy(true);
     navigator.geolocation.getCurrentPosition(
       (p) => {
-        const { latitude, longitude } = p.coords;
+        const { latitude, longitude, accuracy } = p.coords;
+        const safeAccuracy =
+          typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy > 0
+            ? accuracy
+            : null;
         if (
           !Number.isFinite(latitude) ||
           !Number.isFinite(longitude) ||
@@ -262,8 +472,12 @@ export function BatchActivityModal({
         ) {
           setGpsError('Koordinat GPS tidak valid.');
         } else {
-          const fallback = `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
-          setLocation({ latitude, longitude, locationName: 'Lokasi Visit Terverifikasi' });
+          setLocation({
+            latitude,
+            longitude,
+            accuracy: safeAccuracy,
+            locationName: 'Lokasi Visit Terverifikasi',
+          });
           api
             .reverseGeocode(latitude, longitude)
             .then((result) => {
@@ -272,7 +486,11 @@ export function BatchActivityModal({
                   ? {
                       latitude,
                       longitude,
-                      locationName: result.displayName || `Lokasi Visit (${fallback})`,
+                      accuracy: current.accuracy,
+                      locationName: sanitizeLocationDisplay(
+                        result.displayName,
+                        'Lokasi Visit Terverifikasi'
+                      ),
                     }
                   : current
               );
@@ -328,7 +546,13 @@ export function BatchActivityModal({
             JSON.stringify({
               activityTypeId: type,
               description,
-              ...(requiresGps ? location : {}),
+              ...(requiresGps && location
+                ? {
+                    latitude: location.latitude,
+                    longitude: location.longitude,
+                    locationName: location.locationName,
+                  }
+                : {}),
               results: selected.map((s) => ({
                 leadId: s.lead.leadId,
                 activityResultId: s.activityResultId,
@@ -340,7 +564,9 @@ export function BatchActivityModal({
           { type: 'application/json' }
         )
       );
-      photos.forEach((file) => data.append('photos', file));
+      if (requiresGps) {
+        photos.forEach((entry) => data.append('photos', entry.file));
+      }
       await api.submitActivity(data);
       onSaved();
     } catch (err) {
@@ -638,7 +864,7 @@ export function BatchActivityModal({
                               <span>{location ? 'Lokasi siap' : 'GPS wajib'}</span>
                             </span>
                           )}
-                          {photos.length > 0 && (
+                          {requiresGps && photos.length > 0 && (
                             <span className="inline-flex items-center gap-1 rounded-md bg-[#F3F4F6] px-2 py-0.5 font-medium text-[#374151]">
                               <Camera className="h-3 w-3 shrink-0" />
                               <span>{photos.length} foto</span>
@@ -696,8 +922,8 @@ export function BatchActivityModal({
                             <span className="inline-flex items-center gap-2 text-[11.5px] text-[#5B2C91]">
                               <MapPin className="h-4 w-4 shrink-0" />
                               <span>
-                                {location
-                                  ? location.locationName
+                                {cleanLocationName
+                                  ? cleanLocationName
                                   : 'Izin lokasi diperlukan untuk aktivitas ini'}
                               </span>
                             </span>
@@ -726,93 +952,111 @@ export function BatchActivityModal({
                         </p>
                       )}
 
-                      <div>
-                        <div className="text-[12px] font-medium text-[#374151]">
-                          Foto aktivitas{' '}
-                          <span className="font-normal text-[#9CA3AF]">opsional</span>
-                        </div>
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => document.getElementById('followup-camera')?.click()}
-                            className="inline-flex items-center gap-2 rounded-lg bg-[#5B2C91] px-3 py-2 text-[11.5px] font-semibold text-white hover:bg-[#4A1E7A]"
-                          >
-                            <Camera className="h-4 w-4 shrink-0" />
-                            <span>Ambil foto</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => document.getElementById('followup-files')?.click()}
-                            className="inline-flex items-center gap-2 rounded-lg border border-[#D1D5DB] bg-white px-3 py-2 text-[11.5px] font-semibold text-[#374151] hover:bg-[#F9FAFB]"
-                          >
-                            <Upload className="h-4 w-4 shrink-0" />
-                            <span>Pilih berkas</span>
-                          </button>
-                          <input
-                            id="followup-camera"
-                            className="hidden"
-                            type="file"
-                            accept="image/*"
-                            capture="environment"
-                            onChange={(e) => {
-                              const files = Array.from(e.target.files || []);
-                              e.target.value = '';
-                              setPhotos((old) => [...old, ...files]);
-                            }}
-                          />
-                          <input
-                            id="followup-files"
-                            className="hidden"
-                            type="file"
-                            accept="image/*"
-                            multiple
-                            onChange={(e) => {
-                              const files = Array.from(e.target.files || []);
-                              e.target.value = '';
-                              setPhotos((old) => [...old, ...files]);
-                            }}
-                          />
-                        </div>
-
-                        {photoPreviews.length > 0 && (
-                          <div className="mt-3 space-y-2">
-                            <div className="flex items-center justify-between text-[11px] text-[#6B7280]">
-                              <span>{photoPreviews.length} foto dipilih</span>
-                              <button
-                                type="button"
-                                onClick={() => setPhotos([])}
-                                className="font-semibold text-[#DC2626] hover:underline"
-                              >
-                                Hapus semua
-                              </button>
-                            </div>
-                            <div className="grid grid-cols-3 gap-2">
-                              {photoPreviews.map((item, idx) => (
-                                <div
-                                  key={`${item.file.name}-${idx}`}
-                                  className="relative overflow-hidden rounded-lg border border-[#E5E7EB] bg-[#F9FAFB]"
-                                >
-                                  <img
-                                    src={item.url}
-                                    alt={item.file.name}
-                                    className="h-20 w-full object-cover"
-                                  />
-                                  <button
-                                    type="button"
-                                    aria-label={`Hapus foto ${item.file.name}`}
-                                    onClick={() =>
-                                      setPhotos((old) => old.filter((_, i) => i !== idx))
-                                    }
-                                    className="absolute right-1 top-1 rounded-full bg-black/65 p-1 text-white hover:bg-red-600"
-                                  >
-                                    <Trash2 className="h-3 w-3" />
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
+                      {requiresGps && (
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-[12px] font-medium text-[#374151]">
+                            <span>
+                              Foto aktivitas{' '}
+                              <span className="font-normal text-[#9CA3AF]">opsional</span>
+                            </span>
+                            <span className="text-[10.5px] font-normal text-[#6B7280]">
+                              Auto-stamp &amp; kompres &lt;= 250 KB
+                            </span>
                           </div>
-                        )}
-                      </div>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={photoProcessing}
+                              onClick={() => setCameraOpen(true)}
+                              className="inline-flex items-center gap-2 rounded-lg bg-[#5B2C91] px-3 py-2 text-[11.5px] font-semibold text-white hover:bg-[#4A1E7A] disabled:opacity-50 transition-colors"
+                            >
+                              <Camera className="h-4 w-4 shrink-0" />
+                              <span>Ambil Foto (Kamera)</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={photoProcessing}
+                              onClick={() => document.getElementById('followup-files')?.click()}
+                              className="inline-flex items-center gap-2 rounded-lg border border-[#D1D5DB] bg-white px-3 py-2 text-[11.5px] font-semibold text-[#374151] hover:bg-[#F9FAFB] disabled:opacity-50 transition-colors"
+                            >
+                              <Upload className="h-4 w-4 shrink-0" />
+                              <span>Pilih dari Galeri</span>
+                            </button>
+                            <input
+                              id="followup-files"
+                              className="hidden"
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              onChange={(e) => {
+                                const fileList = e.target.files;
+                                handleGalleryFiles(fileList);
+                                e.target.value = '';
+                              }}
+                            />
+                          </div>
+
+                          {photoProcessing && (
+                            <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-[#DDD6FE] bg-[#FAF8FD] px-2.5 py-1.5 text-[11px] font-medium text-[#5B2C91]">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                              <span>Memproses tag lokasi &amp; mengompres foto...</span>
+                            </div>
+                          )}
+
+                          {photoError && (
+                            <p role="alert" className="mt-2 text-[11.5px] text-red-700">
+                              {photoError}
+                            </p>
+                          )}
+
+                          {photos.length > 0 && (
+                            <div className="mt-3 space-y-2">
+                              <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B7280]">
+                                <span className="tabular-nums">
+                                  {photos.length} foto · total {formatPhotoKB(totalCompressedBytes)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={clearAllPhotos}
+                                  className="font-semibold text-[#DC2626] hover:underline"
+                                >
+                                  Hapus semua
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                                {photos.map((item, idx) => (
+                                  <div
+                                    key={`${item.file.name}-${idx}`}
+                                    className="relative overflow-hidden rounded-lg border border-[#E5E7EB] bg-[#F9FAFB]"
+                                  >
+                                    <img
+                                      src={item.url}
+                                      alt={item.file.name}
+                                      className="h-24 w-full object-cover"
+                                    />
+                                    <span
+                                      title={`Ukuran asli ${formatPhotoKB(
+                                        item.originalSize
+                                      )} -> terkompresi ${formatPhotoKB(item.compressedSize)}`}
+                                      className="absolute bottom-1 left-1 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums"
+                                    >
+                                      {formatPhotoKB(item.compressedSize)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      aria-label={`Hapus foto ${item.file.name}`}
+                                      onClick={() => removePhotoAt(idx)}
+                                      className="absolute right-1 top-1 rounded-full bg-black/65 p-1 text-white hover:bg-red-600"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </section>
@@ -994,6 +1238,7 @@ export function BatchActivityModal({
               disabled={
                 saving ||
                 initializing ||
+                photoProcessing ||
                 !master ||
                 !selected.length ||
                 (step === 2 && gpsBusy)
@@ -1006,6 +1251,13 @@ export function BatchActivityModal({
           </div>
         </footer>
       </form>
+      {cameraOpen && requiresGps && (
+        <CameraCaptureModal
+          metadata={photoMetadata}
+          onConfirm={handleCameraConfirm}
+          onClose={() => setCameraOpen(false)}
+        />
+      )}
     </div>
   );
 }
