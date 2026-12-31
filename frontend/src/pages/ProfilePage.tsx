@@ -1,3 +1,4 @@
+import { AvatarPhoto } from '../components/AvatarPhoto';
 import { useMemo } from 'react';
 import { Lock } from 'lucide-react';
 import type { AttendanceRecord, UplineNode, User, WorkSchedule } from '../api';
@@ -9,6 +10,7 @@ import {
 
 interface ProfilePageProps {
   user: User;
+  onAvatarChange: (url: string) => void;
   workSchedule?: WorkSchedule;
   todayAttendance?: AttendanceRecord | null;
   onBackToDashboard: () => void;
@@ -25,15 +27,6 @@ interface HierarchyItem {
   isSelf: boolean;
 }
 
-function getInitials(name?: string | null): string {
-  const parts = (name || 'MU')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (parts.length === 0) return 'MU';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-}
 
 function formatRoleLabel(role: User['role']): string {
   if (role === 'HQ') return 'Monitoring Kantor Pusat (HQ)';
@@ -78,6 +71,7 @@ function getNodeTierLabel(node: UplineNode): string {
 
 export function ProfilePage({
   user,
+  onAvatarChange,
   workSchedule,
   todayAttendance,
   onNavigateLeaves,
@@ -86,7 +80,6 @@ export function ProfilePage({
     () => resolveWorkSchedule(user, workSchedule ? { workSchedule } : null),
     [user, workSchedule]
   );
-  const initials = useMemo(() => getInitials(user.name), [user.name]);
   const roleLabel = useMemo(() => formatRoleLabel(user.role), [user.role]);
 
   const attendanceInfo = useMemo(() => {
@@ -183,9 +176,8 @@ export function ProfilePage({
       <section className="bg-white border border-[#E5E7EB] rounded-xl px-4 py-4 sm:px-6 sm:py-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
-            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#1F2937] text-white text-[16px] sm:text-[18px] font-semibold flex items-center justify-center shrink-0 tracking-wide">
-              {initials}
-            </div>
+            <AvatarPhoto name={user.name} src={user.avatarUrl} onChange={onAvatarChange}
+              className="h-12 w-12 text-base sm:h-14 sm:w-14" />
 
             <div className="min-w-0 flex-1">
               <h2 className="text-[18px] sm:text-[20px] font-bold text-[#111827] leading-snug truncate">

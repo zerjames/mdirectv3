@@ -30,6 +30,7 @@ import com.muamalat.mdirect.jooq.generated.tables.LeaveTypes;
 import com.muamalat.mdirect.jooq.generated.tables.Logins;
 import com.muamalat.mdirect.jooq.generated.tables.OrganizationUnits;
 import com.muamalat.mdirect.jooq.generated.tables.Positions;
+import com.muamalat.mdirect.jooq.generated.tables.ProductGroups;
 import com.muamalat.mdirect.jooq.generated.tables.Products;
 import com.muamalat.mdirect.jooq.generated.tables.Roles;
 import com.muamalat.mdirect.jooq.generated.tables.Segments;
@@ -104,6 +105,8 @@ public class Keys {
     public static final UniqueKey<Record> ORGANIZATION_UNITS_PKEY = Internal.createUniqueKey(OrganizationUnits.ORGANIZATION_UNITS, DSL.name("organization_units_pkey"), new TableField[] { OrganizationUnits.ORGANIZATION_UNITS.ID }, true);
     public static final UniqueKey<Record> POSITIONS_CODE_KEY = Internal.createUniqueKey(Positions.POSITIONS, DSL.name("positions_code_key"), new TableField[] { Positions.POSITIONS.CODE }, true);
     public static final UniqueKey<Record> POSITIONS_PKEY = Internal.createUniqueKey(Positions.POSITIONS, DSL.name("positions_pkey"), new TableField[] { Positions.POSITIONS.ID }, true);
+    public static final UniqueKey<Record> PRODUCT_GROUPS_CODE_KEY = Internal.createUniqueKey(ProductGroups.PRODUCT_GROUPS, DSL.name("product_groups_code_key"), new TableField[] { ProductGroups.PRODUCT_GROUPS.CODE }, true);
+    public static final UniqueKey<Record> PRODUCT_GROUPS_PKEY = Internal.createUniqueKey(ProductGroups.PRODUCT_GROUPS, DSL.name("product_groups_pkey"), new TableField[] { ProductGroups.PRODUCT_GROUPS.ID }, true);
     public static final UniqueKey<Record> PRODUCTS_CODE_KEY = Internal.createUniqueKey(Products.PRODUCTS, DSL.name("products_code_key"), new TableField[] { Products.PRODUCTS.CODE }, true);
     public static final UniqueKey<Record> PRODUCTS_PKEY = Internal.createUniqueKey(Products.PRODUCTS, DSL.name("products_pkey"), new TableField[] { Products.PRODUCTS.ID }, true);
     public static final UniqueKey<Record> ROLES_CODE_KEY = Internal.createUniqueKey(Roles.ROLES, DSL.name("roles_code_key"), new TableField[] { Roles.ROLES.CODE }, true);
@@ -189,6 +192,7 @@ public class Keys {
     public static final ForeignKey<Record, Record> ORGANIZATION_UNITS__FK_ORGANIZATION_UNITS_PARENT_UNIT_ID = Internal.createForeignKey(OrganizationUnits.ORGANIZATION_UNITS, DSL.name("fk_organization_units_parent_unit_id"), new TableField[] { OrganizationUnits.ORGANIZATION_UNITS.PARENT_UNIT_ID }, Keys.ORGANIZATION_UNITS_PKEY, new TableField[] { OrganizationUnits.ORGANIZATION_UNITS.ID }, true);
     public static final ForeignKey<Record, Record> POSITIONS__FK_POSITIONS_ORGANIZATION_UNIT_ID = Internal.createForeignKey(Positions.POSITIONS, DSL.name("fk_positions_organization_unit_id"), new TableField[] { Positions.POSITIONS.ORGANIZATION_UNIT_ID }, Keys.ORGANIZATION_UNITS_PKEY, new TableField[] { OrganizationUnits.ORGANIZATION_UNITS.ID }, true);
     public static final ForeignKey<Record, Record> POSITIONS__FK_POSITIONS_REPORTS_TO_POSITION_ID = Internal.createForeignKey(Positions.POSITIONS, DSL.name("fk_positions_reports_to_position_id"), new TableField[] { Positions.POSITIONS.REPORTS_TO_POSITION_ID }, Keys.POSITIONS_PKEY, new TableField[] { Positions.POSITIONS.ID }, true);
+    public static final ForeignKey<Record, Record> PRODUCTS__PRODUCTS_PRODUCT_GROUP_ID_FKEY = Internal.createForeignKey(Products.PRODUCTS, DSL.name("products_product_group_id_fkey"), new TableField[] { Products.PRODUCTS.PRODUCT_GROUP_ID }, Keys.PRODUCT_GROUPS_PKEY, new TableField[] { ProductGroups.PRODUCT_GROUPS.ID }, true);
     public static final ForeignKey<Record, Record> STATUSES__FK_STATUSES_STATUS_CLASS_ID = Internal.createForeignKey(Statuses.STATUSES, DSL.name("fk_statuses_status_class_id"), new TableField[] { Statuses.STATUSES.STATUS_CLASS_ID }, Keys.STATUS_CLASSES_PKEY, new TableField[] { StatusClasses.STATUS_CLASSES.ID }, true);
     public static final ForeignKey<Record, Record> USER_ASSIGNMENTS__FK_USER_ASSIGNMENTS_POSITION_ID = Internal.createForeignKey(UserAssignments.USER_ASSIGNMENTS, DSL.name("fk_user_assignments_position_id"), new TableField[] { UserAssignments.USER_ASSIGNMENTS.POSITION_ID }, Keys.POSITIONS_PKEY, new TableField[] { Positions.POSITIONS.ID }, true);
     public static final ForeignKey<Record, Record> USER_ASSIGNMENTS__FK_USER_ASSIGNMENTS_USER_ID = Internal.createForeignKey(UserAssignments.USER_ASSIGNMENTS, DSL.name("fk_user_assignments_user_id"), new TableField[] { UserAssignments.USER_ASSIGNMENTS.USER_ID }, Keys.USERS_PKEY, new TableField[] { Users.USERS.ID }, true);

@@ -4,14 +4,16 @@ BEGIN;
 INSERT INTO status_classes (code, name) VALUES
     ('OPEN', 'Open'),
     ('PENDING', 'Pending'),
-    ('CLOSED', 'Closed')
+    ('CLOSED_WON', 'Closed'),
+    ('CLOSED_LOST', 'Closed'),
+    ('CLOSED_BY_SYSTEM', 'Closed')
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO statuses (code, name, status_class_id) VALUES
     ('OPEN', 'Open', (SELECT id FROM status_classes WHERE code = 'OPEN')),
     ('NO_ANSWER', 'Ditelepon tidak diangkat', (SELECT id FROM status_classes WHERE code = 'OPEN')),
     ('PENDING', 'Menunggu tindak lanjut', (SELECT id FROM status_classes WHERE code = 'PENDING')),
-    ('CLOSED', 'Ditutup', (SELECT id FROM status_classes WHERE code = 'CLOSED'))
+    ('CLOSED', 'Ditutup', (SELECT id FROM status_classes WHERE code = 'PENDING'))
 ON CONFLICT (code) DO NOTHING;
 
 INSERT INTO lead_types (code, name) VALUES
@@ -48,60 +50,69 @@ INSERT INTO content_types (code, name) VALUES
     ('FLYER', 'Flyer')
 ON CONFLICT (code) DO NOTHING;
 
--- Application codes, not official bank product identifiers.
-INSERT INTO products (code, name) VALUES
-    ('TAB_HIJRAH', 'Tabungan iB Hijrah'),
-    ('TAB_HIJRAH_HAJI_USD', 'Tabungan iB Hijrah Haji (USD)'),
-    ('TAB_HAJI_ANAK_HEBAT', 'Tabungan iB Hijrah Haji - Haji Anak Hebat'),
-    ('TAB_HIJRAH_BISNIS', 'Tabungan iB Hijrah Bisnis'),
-    ('TAB_HIJRAH_VALAS', 'Tabungan iB Hijrah Valas'),
-    ('TAB_HIJRAH_HAJI', 'Tabungan iB Hijrah Haji'),
-    ('TAB_PRIMA_BERHADIAH', 'Tabungan Prima Berhadiah (TPB)'),
-    ('TAB_JAMAAH_HAJI', 'Rekening Tabungan Jamaah Haji'),
-    ('TABUNGANKU', 'Tabunganku'),
-    ('TAB_HIJRAH_RENCANA', 'Tabungan iB Hijrah Rencana'),
-    ('TAB_HIJRAH_PRIMA', 'Tabungan iB Hijrah Prima'),
-    ('TAB_SIMPEL', 'Tabungan iB SimPel'),
-    ('TAB_HIJRAH_PAYROLL', 'Tabungan iB Hijrah Payroll'),
-    ('DEP_HIJRAH', 'Deposito iB Hijrah'),
-    ('DEP_ONLINE_HIJRAH', 'Deposito Online iB Hijrah Muamalat'),
-    ('DEP_HIJRAH_WAKAF', 'Deposito iB Hijrah Wakaf'),
-    ('CASH_WAKAF_LINKED_DEP', 'Cash Wakaf Linked Deposit'),
-    ('GIRO_HIJRAH', 'Giro iB Hijrah'),
-    ('GIRO_HIJRAH_ULTIMA', 'Giro iB Hijrah Ultima'),
-    ('GIRO_HIJRAH_SAR', 'Giro iB Hijrah SAR'),
-    ('PROHAJJ_SIGNATURE', 'Prohajj Signature'),
-    ('KPR_HIJRAH', 'KPR iB Hijrah'),
-    ('SOLUSI_EMAS_HIJRAH', 'Solusi Emas Hijrah'),
-    ('PROHAJJ_PLUS', 'Prohajj Plus'),
-    ('MULTIGUNA_HIJRAH', 'Multiguna iB Hijrah'),
-    ('TAB_MUDHARABAH_CORP', 'Tabungan Muamalat Mudharabah Corporate iB'),
-    ('GIRO_HIJRAH_CORP', 'Giro iB Hijrah Corporate'),
-    ('GIRO_HIJRAH_ULTIMA_CORP', 'Giro iB Hijrah Ultima Corporate'),
-    ('FIN_MODAL_KERJA', 'Pembiayaan iB Muamalat Modal Kerja'),
-    ('FIN_ASSET_REFINANCE', 'Pembiayaan iB Muamalat Asset Refinance Syariah'),
-    ('FIN_INVESTASI', 'Pembiayaan iB Muamalat Investasi'),
-    ('FIN_SINDIKASI', 'IB Muamalat Pembiayaan Sindikasi'),
-    ('FIN_REKENING_KORAN_SYARIAH', 'IB Muamalat Pembiayaan Rekening Koran Syariah'),
-    ('AR_FINANCING', 'AR Financing'),
-    ('BANK_GARANSI', 'Bank Garansi'),
-    ('TRADE_EKSPOR', 'Trade Finance - Ekspor'),
-    ('TRADE_IMPOR', 'Trade Finance - Impor'),
-    ('SBLC', 'SBLC (Standby L/C)'),
-    ('LETTER_OF_CREDIT', 'Letter of Credit'),
-    ('SKBDN', 'SKBDN'),
-    ('SUKUK', 'Sukuk'),
-    ('CASH_WAQF_LINKED_SUKUK', 'Cash Waqf Linked Sukuk'),
-    ('REKSA_DANA', 'Reksa Dana'),
-    ('PENSIUN_HIJRAH', 'Pensiun Hijrah'),
-    ('TAKAFUL_HIJRAH_CENDEKIA', 'Takaful Keluarga Hijrah Cendekia'),
-    ('SUNLIFE_ARAFAH_USD', 'Sun Life Asuransi Salam Hijrah Arafah USD'),
-    ('SUNLIFE_SAHAJA', 'Sun Life Asuransi Salam Hijrah Sejahtera (Sahaja)'),
-    ('SUN_HEALTHCARE_SYARIAH', 'Sun Life – Sun Healthcare Solution Syariah'),
-    ('SUNLIFE_AMANAH_PRO', 'Sunlife Asuransi Salam Hijrah Amanah Pro'),
-    ('SUNLIFE_PROTEKSI', 'Sunlife Asuransi Salam Hijrah Proteksi')
-ON CONFLICT (code) DO NOTHING;
+-- Parameter Master UPDATE.xlsx, visible Product Group and Product Detail sheets.
+INSERT INTO product_groups (code,name) VALUES
+    ('BANCASSURANCE','BANCASSURANCE'),
+    ('CMS','CMS'),
+    ('E_CHANNEL','E-CHANNEL'),
+    ('FINANCING','FINANCING'),
+    ('FUNDING','FUNDING'),
+    ('FUNDING_PRIORITAS','FUNDING PRIORITAS'),
+    ('ISLAMIC','ISLAMIC'),
+    ('PORSI_HAJI','PORSI HAJI'),
+    ('WEALTH','WEALTH')
+ON CONFLICT (code) DO UPDATE SET name=excluded.name;
 
+INSERT INTO products (code,name,product_group_id,description) VALUES
+    ('010','BaitulMaal',(SELECT id FROM product_groups WHERE code='ISLAMIC'),NULL),
+    ('011','Muhammadiyah',(SELECT id FROM product_groups WHERE code='ISLAMIC'),NULL),
+    ('B001','Bancass - Avrist - Ahsan',(SELECT id FROM product_groups WHERE code='BANCASSURANCE'),NULL),
+    ('B002','Bancass - Avrist - Safa',(SELECT id FROM product_groups WHERE code='BANCASSURANCE'),NULL),
+    ('B003','Bancass - Takaful - Hijrah Cendikia',(SELECT id FROM product_groups WHERE code='BANCASSURANCE'),NULL),
+    ('B004','Bancass -Sun Life - ASHI',(SELECT id FROM product_groups WHERE code='BANCASSURANCE'),NULL),
+    ('B005','Bancass -Sun Life - SHP',(SELECT id FROM product_groups WHERE code='BANCASSURANCE'),NULL),
+    ('B006','Bancass-Sun Life - ASHA',(SELECT id FROM product_groups WHERE code='BANCASSURANCE'),NULL),
+    ('B007','Bancass-Sun Life-ASHAR',(SELECT id FROM product_groups WHERE code='BANCASSURANCE'),NULL),
+    ('B008','Bancass -Sun Life - ASHA PRO',(SELECT id FROM product_groups WHERE code='BANCASSURANCE'),NULL),
+    ('B009','Bancass -Sun Life - SAHAJA',(SELECT id FROM product_groups WHERE code='BANCASSURANCE'),NULL),
+    ('C001','MADINA',(SELECT id FROM product_groups WHERE code='CMS'),NULL),
+    ('C002','Virtual Account (VA)',(SELECT id FROM product_groups WHERE code='CMS'),NULL),
+    ('F001','Tabungan Wadiah',(SELECT id FROM product_groups WHERE code='FUNDING'),NULL),
+    ('F002','Tabungan Prima Berhadiah (TPB)',(SELECT id FROM product_groups WHERE code='FUNDING'),NULL),
+    ('F003','Tabungan RTJH',(SELECT id FROM product_groups WHERE code='FUNDING'),NULL),
+    ('F004','Tabungan Payroll',(SELECT id FROM product_groups WHERE code='FUNDING'),NULL),
+    ('F005','GIRO',(SELECT id FROM product_groups WHERE code='FUNDING'),NULL),
+    ('F006','TD Deposito',(SELECT id FROM product_groups WHERE code='FUNDING'),NULL),
+    ('F013','CMS MADINA',(SELECT id FROM product_groups WHERE code='FUNDING'),NULL),
+    ('H001','Porsi Haji Regular',(SELECT id FROM product_groups WHERE code='PORSI_HAJI'),NULL),
+    ('H002','Porsi Haji Khusus',(SELECT id FROM product_groups WHERE code='PORSI_HAJI'),NULL),
+    ('H003','Porsi Umroh',(SELECT id FROM product_groups WHERE code='PORSI_HAJI'),NULL),
+    ('L001','KPR',(SELECT id FROM product_groups WHERE code='FINANCING'),NULL),
+    ('L002','Multiguna',(SELECT id FROM product_groups WHERE code='FINANCING'),NULL),
+    ('L003','Consumer Back to Back',(SELECT id FROM product_groups WHERE code='FINANCING'),NULL),
+    ('L004','SME',(SELECT id FROM product_groups WHERE code='FINANCING'),NULL),
+    ('L005','ProHajj Reguler',(SELECT id FROM product_groups WHERE code='FINANCING'),NULL),
+    ('L006','ProHajj Khusus (ONHplus)',(SELECT id FROM product_groups WHERE code='FINANCING'),NULL),
+    ('L007','CICILAN EMAS (SOLEH)',(SELECT id FROM product_groups WHERE code='FINANCING'),NULL),
+    ('MP001','Upgrade MP',(SELECT id FROM product_groups WHERE code='FUNDING_PRIORITAS'),NULL),
+    ('MP002','NTB Prioritas',(SELECT id FROM product_groups WHERE code='FUNDING_PRIORITAS'),NULL),
+    ('MP003','MGM Prioritas',(SELECT id FROM product_groups WHERE code='FUNDING_PRIORITAS'),NULL),
+    ('MP004','Below Balance MP',(SELECT id FROM product_groups WHERE code='FUNDING_PRIORITAS'),NULL),
+    ('MP005','TD Deposito',(SELECT id FROM product_groups WHERE code='FUNDING_PRIORITAS'),NULL),
+    ('MP006','Tabungan Prima Berhadiah (TPB)',(SELECT id FROM product_groups WHERE code='FUNDING_PRIORITAS'),NULL),
+    ('W001','Forex Special Rate',(SELECT id FROM product_groups WHERE code='WEALTH'),NULL),
+    ('W002','Forex Counter Rate',(SELECT id FROM product_groups WHERE code='WEALTH'),NULL),
+    ('W003','SUKUK IPO',(SELECT id FROM product_groups WHERE code='WEALTH'),NULL),
+    ('W004','SUKUK Sekunder',(SELECT id FROM product_groups WHERE code='WEALTH'),NULL),
+    ('W005','DPLK',(SELECT id FROM product_groups WHERE code='WEALTH'),NULL),
+    ('W006','Reksadana',(SELECT id FROM product_groups WHERE code='WEALTH'),NULL),
+    ('W007','New MDIN',(SELECT id FROM product_groups WHERE code='E_CHANNEL'),NULL),
+    ('W008','QRIS',(SELECT id FROM product_groups WHERE code='E_CHANNEL'),NULL),
+    ('W009','EDC',(SELECT id FROM product_groups WHERE code='E_CHANNEL'),NULL)
+ON CONFLICT (code) DO UPDATE SET name=excluded.name,product_group_id=excluded.product_group_id,description=excluded.description;
+
+UPDATE products SET is_active=false WHERE code IN (
+'TAB_HIJRAH', 'TAB_HIJRAH_HAJI_USD', 'TAB_HAJI_ANAK_HEBAT', 'TAB_HIJRAH_BISNIS', 'TAB_HIJRAH_VALAS', 'TAB_HIJRAH_HAJI', 'TAB_PRIMA_BERHADIAH', 'TAB_JAMAAH_HAJI', 'TABUNGANKU', 'TAB_HIJRAH_RENCANA', 'TAB_HIJRAH_PRIMA', 'TAB_SIMPEL', 'TAB_HIJRAH_PAYROLL', 'DEP_HIJRAH', 'DEP_ONLINE_HIJRAH', 'DEP_HIJRAH_WAKAF', 'CASH_WAKAF_LINKED_DEP', 'GIRO_HIJRAH', 'GIRO_HIJRAH_ULTIMA', 'GIRO_HIJRAH_SAR', 'PROHAJJ_SIGNATURE', 'KPR_HIJRAH', 'SOLUSI_EMAS_HIJRAH', 'PROHAJJ_PLUS', 'MULTIGUNA_HIJRAH', 'TAB_MUDHARABAH_CORP', 'GIRO_HIJRAH_CORP', 'GIRO_HIJRAH_ULTIMA_CORP', 'FIN_MODAL_KERJA', 'FIN_ASSET_REFINANCE', 'FIN_INVESTASI', 'FIN_SINDIKASI', 'FIN_REKENING_KORAN_SYARIAH', 'AR_FINANCING', 'BANK_GARANSI', 'TRADE_EKSPOR', 'TRADE_IMPOR', 'SBLC', 'LETTER_OF_CREDIT', 'SKBDN', 'SUKUK', 'CASH_WAQF_LINKED_SUKUK', 'REKSA_DANA', 'PENSIUN_HIJRAH', 'TAKAFUL_HIJRAH_CENDEKIA', 'SUNLIFE_ARAFAH_USD', 'SUNLIFE_SAHAJA', 'SUN_HEALTHCARE_SYARIAH', 'SUNLIFE_AMANAH_PRO', 'SUNLIFE_PROTEKSI');
 
 -- Reference values required by the existing application endpoints.
 INSERT INTO leave_statuses (code,name) VALUES
@@ -121,21 +132,22 @@ INSERT INTO customer_categories (code,name) VALUES
     ('MUAMALAT_PRIORITAS','Muamalat Prioritas')
 ON CONFLICT (code) DO NOTHING;
 
-INSERT INTO segments (code,name) VALUES
-    ('BPR_BPRS_LKS','BPR/BPRS/LKS'),
-    ('PENDIDIKAN','PENDIDIKAN'),
-    ('PIHK_TRAVEL','PIHK/TRAVEL'),
-    ('PAYROLL','PAYROLL (PERUSAHAAN)'),
-    ('KESEHATAN','KESEHATAN'),
-    ('DEVELOPER','DEVELOPER'),
-    ('PROPERTY_AGENT','PROPERTY AGENT'),
-    ('SATKER','SATKER'),
-    ('LEMBAGA_NEGARA','LEMBAGA NEGARA'),
-    ('BUMN','BUMN'),
-    ('ISLAMIC_ECOSYSTEM','ISLAMIC ECOSYSTEM'),
-    ('LEADS_HO','LEADS HO'),
-    ('OTHERS','OTHERS')
-ON CONFLICT (code) DO NOTHING;
+-- Segment Group names and descriptions from Parameter Master UPDATE.xlsx.
+INSERT INTO segments (code,name,description) VALUES
+    ('BPR_BPRS_LKS','BPR/BPRS /LKS','Lembaga keuangan'),
+    ('PENDIDIKAN','PENDIDIKAN','Perguruan Tinggi, Sekolah,   Pesantren'),
+    ('PIHK_TRAVEL','PIHK / TRAVEL','Penyenggara Haji Khusus / Umroh'),
+    ('PAYROLL','PAYROLL (PERUSAHAAN)','Perusahaan Non Satker/Lembaga   Negara/BUMN/Pendidikan/Kesehatan'),
+    ('KESEHATAN','KESEHATAN','Rumah Sakit, Klinik, Apotik, Farmasi'),
+    ('DEVELOPER','DEVELOPER','Developer'),
+    ('PROPERTY_AGENT','PROPERTY AGENT','Agen   penjualan properti'),
+    ('SATKER','SATKER','Satker BO2 / BPG dibawah   kementerian / pemerintahan'),
+    ('LEMBAGA_NEGARA','LEMBAGA NEGARA','Lembaga Negara non Kementerian /   pemerintahan, contoh OJK, MA'),
+    ('BUMN','BUMN','BUMN Selected'),
+    ('ISLAMIC_ECOSYSTEM','ISLAMIC ECOSYSTEM','Masjid, KBIH, diluar PIHK/Travel'),
+    ('LEADS_HO','LEADS HO','Leads Distribusi dari kantor pusat'),
+    ('OTHERS','OTHERS','Yang tidak masuk kategori diatas')
+ON CONFLICT (code) DO UPDATE SET name=excluded.name,description=excluded.description;
 
 INSERT INTO activity_types (code,name) VALUES
     ('JOINT_VISIT','Joint Visit'),
@@ -169,29 +181,29 @@ INSERT INTO statuses (code,name,status_class_id) VALUES
     ('DISKUSI_INTERNAL','Proses Diskusi Internal',(SELECT id FROM status_classes WHERE code='PENDING')),
     ('PROSES_PEMBIAYAAN','Proses Pembiayaan',(SELECT id FROM status_classes WHERE code='PENDING')),
     ('TANYA_KELUARGA','Tanya keluarga dulu',(SELECT id FROM status_classes WHERE code='PENDING')),
-    ('AKAD_PKS','Akad PKS',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('BOOKING_PEMBIAYAAN','Booking Pembiayaan',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('CLOSING_PRODUK','Closing Produk',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('CLOSING_REFERAL','Closing Referal Product',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('CLOSING_MENUNGGU_APPROVAL','Closing tp menunggu approval',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('CIF_UNCLEAN_SELESAI','Follow Up CIF Unclean Selesai',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('KBIH_SUBMIT_FORM','KBIH/PIHK-Submit Form Keikutsertaan Prog.Taktikal',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('SUDAH_PUNYA_PRODUK','Nasabah sudah punya produk',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('TIDAK_ELIGIBLE','Nasabah tidak eligible leads',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('TIDAK_TERTARIK','Nasabah tidak Tertarik',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('NOMOR_INVALID','Nomor Invalid/tulalit',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('OUT_OF_COVERAGE','Out Of Coverage Area',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('PENDAFTARAN_PKS_BERHASIL','Pendaftaran PKS berhasil',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('PRESENTASI_PRODUK','Presentasi Produk',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('SALES_CLINIC_CABANG','Sales Clinic Cabang',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('SERVICE_GREETINGS_CALL','Service Call/ Greetings Call',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('TELEPON_SALAH_SAMBUNG','Telepon Salah Sambung',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('TIDAK_BISA_DIHUBUNGI_CLOSING','Tidak bisa dihubungi saat closing',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('TIDAK_TERTARIK_PRODUK_LAIN','Tidak tertarik - Ingin Produk lain saja',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('TIDAK_TERTARIK_PLAFON_KECIL','Tidak tertarik - Plafon Kecil',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('TIDAK_TERTARIK_SUDAH_PORSI','Tidak tertarik - Sudah Porsi',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('TIDAK_TERTARIK_TENOR_PENDEK','Tidak tertarik - Tenor Pendek',(SELECT id FROM status_classes WHERE code='CLOSED')),
-    ('CLOSED_BY_SYSTEM','Closed By System',(SELECT id FROM status_classes WHERE code='CLOSED'))
+    ('AKAD_PKS','Akad PKS',(SELECT id FROM status_classes WHERE code='CLOSED_WON')),
+    ('BOOKING_PEMBIAYAAN','Booking Pembiayaan',(SELECT id FROM status_classes WHERE code='CLOSED_WON')),
+    ('CLOSING_PRODUK','Closing Produk',(SELECT id FROM status_classes WHERE code='CLOSED_WON')),
+    ('CLOSING_REFERAL','Closing Referal Product',(SELECT id FROM status_classes WHERE code='CLOSED_WON')),
+    ('CLOSING_MENUNGGU_APPROVAL','Closing tp menunggu approval',(SELECT id FROM status_classes WHERE code='CLOSED_WON')),
+    ('CIF_UNCLEAN_SELESAI','Follow Up CIF Unclean Selesai',(SELECT id FROM status_classes WHERE code='PENDING')),
+    ('KBIH_SUBMIT_FORM','KBIH/PIHK-Submit Form Keikutsertaan Prog.Taktikal',(SELECT id FROM status_classes WHERE code='CLOSED_WON')),
+    ('SUDAH_PUNYA_PRODUK','Nasabah sudah punya produk',(SELECT id FROM status_classes WHERE code='CLOSED_LOST')),
+    ('TIDAK_ELIGIBLE','Nasabah tidak eligible leads',(SELECT id FROM status_classes WHERE code='CLOSED_LOST')),
+    ('TIDAK_TERTARIK','Nasabah tidak Tertarik',(SELECT id FROM status_classes WHERE code='CLOSED_LOST')),
+    ('NOMOR_INVALID','Nomor Invalid/tulalit',(SELECT id FROM status_classes WHERE code='CLOSED_LOST')),
+    ('OUT_OF_COVERAGE','Out Of Coverage Area',(SELECT id FROM status_classes WHERE code='CLOSED_LOST')),
+    ('PENDAFTARAN_PKS_BERHASIL','Pendaftaran PKS berhasil',(SELECT id FROM status_classes WHERE code='CLOSED_WON')),
+    ('PRESENTASI_PRODUK','Presentasi Produk',(SELECT id FROM status_classes WHERE code='PENDING')),
+    ('SALES_CLINIC_CABANG','Sales Clinic Cabang',(SELECT id FROM status_classes WHERE code='PENDING')),
+    ('SERVICE_GREETINGS_CALL','Service Call/ Greetings Call',(SELECT id FROM status_classes WHERE code='PENDING')),
+    ('TELEPON_SALAH_SAMBUNG','Telepon Salah Sambung',(SELECT id FROM status_classes WHERE code='CLOSED_LOST')),
+    ('TIDAK_BISA_DIHUBUNGI_CLOSING','Tidak bisa dihubungi saat closing',(SELECT id FROM status_classes WHERE code='CLOSED_LOST')),
+    ('TIDAK_TERTARIK_PRODUK_LAIN','Tidak tertarik - Ingin Produk lain saja',(SELECT id FROM status_classes WHERE code='CLOSED_LOST')),
+    ('TIDAK_TERTARIK_PLAFON_KECIL','Tidak tertarik - Plafon Kecil',(SELECT id FROM status_classes WHERE code='CLOSED_LOST')),
+    ('TIDAK_TERTARIK_SUDAH_PORSI','Tidak tertarik - Sudah Porsi',(SELECT id FROM status_classes WHERE code='CLOSED_LOST')),
+    ('TIDAK_TERTARIK_TENOR_PENDEK','Tidak tertarik - Tenor Pendek',(SELECT id FROM status_classes WHERE code='CLOSED_LOST')),
+    ('CLOSED_BY_SYSTEM','Closed By System',(SELECT id FROM status_classes WHERE code='CLOSED_BY_SYSTEM'))
 ON CONFLICT (code) DO NOTHING;
 
 -- Sync V4 domain metadata columns so fresh DB and Testcontainers match migrated databases
@@ -201,38 +213,6 @@ SET is_selectable_result = CASE
     WHEN UPPER(code) IN ('OPEN', 'PENDING', 'CLOSED', 'CLOSED_BY_SYSTEM') THEN FALSE
     ELSE TRUE
 END;
-
-UPDATE statuses s
-SET outcome_type = CASE
-        WHEN sc.code <> 'CLOSED' THEN 'NEUTRAL'
-        WHEN UPPER(s.code) = 'CLOSED_BY_SYSTEM'
-             OR (s.code || ' ' || s.name) ~* '(closed.?by.?system|auto.?close|system.?close|expired)'
-            THEN 'SYSTEM'
-        WHEN (s.code || ' ' || s.name) ~* '(tidak.?tertarik|not.?interested|tidak.?eligible|out.?of.?coverage|batal|cancel|tolak|reject|gagal|tidak.?bisa.?dihubungi|nomor.?invalid|tulalit|salah.?sambung|sudah.?punya.?produk|tidak.?lanjut|closed.?lost|(^|[^a-z])lost([^a-z]|$))'
-            THEN 'LOST'
-        WHEN (s.code || ' ' || s.name) ~* '(closing|booking.?pembiayaan|akad.?pks|akad.?pembiayaan|pendaftaran.?pks.?berhasil|submit.?form|kbih_submit_form|pencairan|disburse|berhasil.?closing|produk.?terjual|(^|[^a-z])sold([^a-z]|$)|(^|[^a-z])won([^a-z]|$))'
-            THEN 'WON'
-        ELSE 'NEUTRAL'
-    END,
-    outcome_label = CASE
-        WHEN sc.code <> 'CLOSED' THEN NULL
-        WHEN UPPER(s.code) = 'CLOSED_BY_SYSTEM'
-             OR (s.code || ' ' || s.name) ~* '(closed.?by.?system|auto.?close|system.?close|expired)'
-            THEN 'Closed By System'
-        WHEN (s.code || ' ' || s.name) ~* '(tidak.?tertarik|not.?interested)'
-            THEN 'Tidak Tertarik'
-        WHEN (s.code || ' ' || s.name) ~* '(tidak.?eligible|out.?of.?coverage)'
-            THEN 'Tidak Eligible'
-        WHEN (s.code || ' ' || s.name) ~* '(batal|cancel|tolak|reject|gagal)'
-            THEN 'Batal'
-        WHEN (s.code || ' ' || s.name) ~* '(tidak.?bisa.?dihubungi|nomor.?invalid|tulalit|salah.?sambung|sudah.?punya.?produk|tidak.?lanjut|closed.?lost|(^|[^a-z])lost([^a-z]|$))'
-            THEN 'Tidak Lanjut'
-        WHEN (s.code || ' ' || s.name) ~* '(closing|booking.?pembiayaan|akad.?pks|akad.?pembiayaan|pendaftaran.?pks.?berhasil|submit.?form|kbih_submit_form|pencairan|disburse|berhasil.?closing|produk.?terjual|(^|[^a-z])sold([^a-z]|$)|(^|[^a-z])won([^a-z]|$))'
-            THEN 'Berhasil Closing'
-        ELSE 'Selesai Aktivitas'
-    END
-FROM status_classes sc
-WHERE sc.id = s.status_class_id;
 
 UPDATE activity_types
 SET kpi_channel = CASE
@@ -266,7 +246,29 @@ SET is_branch_manager = (
     OR UPPER(name) LIKE '%SUPERVISOR%'
 );
 
-COMMIT;
+INSERT INTO targets (metric_key, name, unit, target_value, is_master) VALUES
+    ('call', 'Call / hari', 'per_day', 10, true),
+    ('visit', 'Visit / hari', 'per_day', 2, true),
+    ('followUpRate', 'Follow-up Rate', 'percent', NULL, true),
+    ('successRate', 'Success Rate', 'percent', NULL, true),
+    ('closing', 'Closing', 'idr_month', NULL, true),
+    ('leads', 'Leads', 'count', NULL, true)
+ON CONFLICT (metric_key) WHERE is_master DO NOTHING;
 
-INSERT INTO lead_channels(code,name) VALUES ('KEBUN','Kebun'),('NON_KEBUN','Non Kebun') ON CONFLICT(code) DO NOTHING;
-INSERT INTO source_lead(code,name) VALUES ('own_lead','Own Lead'),('campaign','Campaign') ON CONFLICT(code) DO NOTHING;
+INSERT INTO user_targets (user_id, target_id)
+SELECT u.id, t.id FROM users u CROSS JOIN targets t
+WHERE u.is_active AND fn_user_ui_role(u.id) = 'RM'
+  AND t.is_master AND t.metric_key IN ('call','visit') AND t.is_active
+  AND NOT EXISTS (
+    SELECT 1 FROM user_targets ut JOIN targets assigned ON assigned.id=ut.target_id
+    WHERE ut.user_id=u.id AND assigned.metric_key=t.metric_key
+  )
+ON CONFLICT DO NOTHING;
+
+INSERT INTO lead_channels(id,code,name) VALUES
+ ('baf00000-0000-4000-8000-000000000001','KEBUN','KEBUN'),
+ ('baf00000-0000-4000-8000-000000000002','NON_KEBUN','NON KEBUN')
+ON CONFLICT(code) DO UPDATE SET name=excluded.name;
+INSERT INTO source_lead(code,name) VALUES ('own_lead','Own Lead'),('campaign','Campaign'),('refer_lead','Refer Lead') ON CONFLICT(code) DO NOTHING;
+
+COMMIT;

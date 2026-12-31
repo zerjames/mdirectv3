@@ -11,7 +11,7 @@ RETURNS jsonb LANGUAGE sql STABLE AS $$
     WHERE lr.applicant_user_id=p_actor AND lr.start_date<=p_end AND lr.end_date>=p_start AND ls.code IN ('APPROVED','PENDING')),'[]'::jsonb),
   'appointments',coalesce((SELECT jsonb_agg(jsonb_build_object('leadId',l.id,'customerId',c.id,'clientName',c.name,
     'referenceNo',c.reference_no,'product',p.name,'date',latest.next_action_date,'remarks',latest.remarks,
-    'completed',sc.code='CLOSED') ORDER BY latest.next_action_date,c.name,l.id)
+    'completed',sc.code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM')) ORDER BY latest.next_action_date,c.name,l.id)
     FROM leads l JOIN customers c ON c.id=l.customer_id JOIN products p ON p.id=l.product_id
     JOIN statuses st ON st.id=l.current_status_id JOIN status_classes sc ON sc.id=st.status_class_id
     JOIN LATERAL (
@@ -19,6 +19,6 @@ RETURNS jsonb LANGUAGE sql STABLE AS $$
      WHERE la.lead_id=l.id ORDER BY a.occurred_at DESC,a.created_at DESC,a.id DESC LIMIT 1
     ) latest ON true
     WHERE l.assigned_to_user_id=p_actor AND latest.next_action_date BETWEEN p_start AND p_end
-     AND (sc.code<>'CLOSED' OR latest.next_action_date<=(now() AT TIME ZONE 'Asia/Jakarta')::date)),'[]'::jsonb)
+     AND (sc.code IN ('OPEN','PENDING') OR latest.next_action_date<=(now() AT TIME ZONE 'Asia/Jakarta')::date)),'[]'::jsonb)
  )
 $$;

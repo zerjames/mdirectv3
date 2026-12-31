@@ -49,4 +49,4 @@ public record LeadResponse(
     String closedResult,
     Instant createdAt,
     boolean isOverdue,
-    boolean isClosedBySystem, UUID channelId, String channel, String channelCode, UUID sourceLeadId, String outcomeType, String outcomeLabel, String customerPhotoUrl) {}
+    boolean isClosedBySystem, UUID channelId, String channel, String channelCode, UUID sourceLeadId, String customerPhotoUrl) {}

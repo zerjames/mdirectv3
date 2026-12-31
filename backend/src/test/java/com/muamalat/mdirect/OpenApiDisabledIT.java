@@ -14,6 +14,8 @@ import org.testcontainers.junit.jupiter.*;
 
 @SpringBootTest(
     properties = {
+      "app.jobs.holidays.enabled=false",
+      "app.jobs.orphan-media.enabled=false",
       "app.jobs.expiry.enabled=false",
       "app.jwt.secret=integration-only-secret-with-at-least-sixty-four-characters-123456789",
       "app.storage.access-key=integration-admin",

@@ -4,6 +4,7 @@
 package com.muamalat.mdirect.jooq.generated.tables;
 
 
+import com.muamalat.mdirect.jooq.generated.Indexes;
 import com.muamalat.mdirect.jooq.generated.Keys;
 import com.muamalat.mdirect.jooq.generated.Public;
 import com.muamalat.mdirect.jooq.generated.tables.UserTargets.UserTargetsPath;
@@ -11,12 +12,15 @@ import com.muamalat.mdirect.jooq.generated.tables.Users.UsersPath;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 
 import org.jooq.Condition;
 import org.jooq.Field;
 import org.jooq.ForeignKey;
+import org.jooq.Index;
 import org.jooq.InverseForeignKey;
 import org.jooq.Name;
 import org.jooq.Path;
@@ -70,7 +74,7 @@ public class Targets extends TableImpl<Record> {
     /**
      * The column <code>public.targets.target_value</code>.
      */
-    public final TableField<Record, BigDecimal> TARGET_VALUE = createField(DSL.name("target_value"), SQLDataType.NUMERIC(20, 2).nullable(false), this, "");
+    public final TableField<Record, BigDecimal> TARGET_VALUE = createField(DSL.name("target_value"), SQLDataType.NUMERIC(20, 2), this, "");
 
     /**
      * The column <code>public.targets.description</code>.
@@ -91,6 +95,21 @@ public class Targets extends TableImpl<Record> {
      * The column <code>public.targets.updated_at</code>.
      */
     public final TableField<Record, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("CURRENT_TIMESTAMP"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
+
+    /**
+     * The column <code>public.targets.metric_key</code>.
+     */
+    public final TableField<Record, String> METRIC_KEY = createField(DSL.name("metric_key"), SQLDataType.CLOB, this, "");
+
+    /**
+     * The column <code>public.targets.unit</code>.
+     */
+    public final TableField<Record, String> UNIT = createField(DSL.name("unit"), SQLDataType.CLOB, this, "");
+
+    /**
+     * The column <code>public.targets.is_master</code>.
+     */
+    public final TableField<Record, Boolean> IS_MASTER = createField(DSL.name("is_master"), SQLDataType.BOOLEAN.nullable(false).defaultValue(DSL.field(DSL.raw("false"), SQLDataType.BOOLEAN)), this, "");
 
     private Targets(Name alias, Table<Record> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
@@ -157,6 +176,11 @@ public class Targets extends TableImpl<Record> {
     @Override
     public Schema getSchema() {
         return aliased() ? null : Public.PUBLIC;
+    }
+
+    @Override
+    public List<Index> getIndexes() {
+        return Arrays.asList(Indexes.TARGET_MASTER_KEY);
     }
 
     @Override

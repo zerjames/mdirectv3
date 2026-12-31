@@ -1,3 +1,4 @@
+import { AvatarPhoto } from '../components/AvatarPhoto';
 import { BatchActivityModal } from '../components/BatchActivityModal';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -344,6 +345,11 @@ export function LeadDetailPage({ leadId, user, onBack, onLeadLoaded, onUpdated }
               {effectiveCanEdit && <button type="button" onClick={openEdit} className="rounded-lg border border-[#DDD6FE] px-3 py-1.5 text-[11px] font-semibold text-[#5B2C91] hover:bg-[#FAF8FD]">Edit detail</button>}
             </div>
             <div className="p-4 lg:p-5 space-y-3.5 text-[13px]">
+              <AvatarPhoto key={leadId} name={lead.clientName} src={lead.customerPhotoUrl} leadId={leadId}
+                onChange={effectiveCanEdit ? url => {
+                  setLead(current => current?.leadId === leadId ? { ...current, customerPhotoUrl: url } : current);
+                  onUpdated?.();
+                } : undefined} />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <div className="text-[11px] text-[#6B7280] mb-1">Reference No</div>

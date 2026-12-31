@@ -36,6 +36,12 @@ app:
     presigned-url-ttl: 15m
     max-file-size: 6291456
   jobs:
+    holidays:
+      enabled: true
+      cron: "0 0 23 31 12 *"
+    orphan-media:
+      enabled: true
+      cron: "0 55 23 * * *"
     expiry:
       enabled: ${LEAD_EXPIRY_JOB_ENABLED:true}
       fixed-delay: 300000

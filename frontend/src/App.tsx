@@ -918,6 +918,7 @@ export default function App() {
 
       {page === 'profile' && (
         <ProfilePage
+          onAvatarChange={avatarUrl => setUser(current => current?.userId === user.userId ? { ...current, avatarUrl } : current)}
           user={user}
           workSchedule={workSchedule}
           todayAttendance={todayAttendance}

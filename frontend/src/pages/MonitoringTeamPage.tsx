@@ -188,8 +188,8 @@ export function MonitoringTeamPage({
   const isHqLevel1 = isHqDrillDown && !activeBranchHead;
   const branchOptions = data?.branchOptions || [];
   const showBranchFilter = !isHqDrillDown && branchOptions.length > 1;
-  const callTarget = data?.callTargetPerDay ?? 10;
-  const visitTarget = data?.visitTargetPerDay ?? 2;
+  const callTarget = data?.callTargetPerDay ?? '\u2014';
+  const visitTarget = data?.visitTargetPerDay ?? '\u2014';
   const rangeDays = data?.rangeDays ?? diffDaysInclusive(startDate, endDate);
   const shortRangeLabel = useMemo(() => formatRangeShortID(startDate, endDate), [startDate, endDate]);
 
@@ -531,7 +531,7 @@ export function MonitoringTeamPage({
                               {b.totalClosedWon} Won
                             </span>
                             {' · '}
-                            <span>{b.totalClosedLost} Lost · {b.totalClosedNeutral || 0} Selesai</span>
+                            <span>{b.totalClosedLost} Lost · {b.totalClosedBySystem || 0} System</span>
                           </div>
                         </td>
 
@@ -596,7 +596,7 @@ export function MonitoringTeamPage({
                           {b.totalClosedWon} Won
                         </strong>
                         {' · '}
-                        {b.totalClosedLost} Lost · {b.totalClosedNeutral || 0} Selesai)
+                        {b.totalClosedLost} Lost · {b.totalClosedBySystem || 0} System)
                       </span>
                     </div>
                   </div>
@@ -681,7 +681,7 @@ export function MonitoringTeamPage({
                           ) : (
                             <span className={`text-[13.5px] font-semibold ${callColors.textClass}`}>
                               {formatDecimalID(m.avgCallPerDay)}{' '}
-                              <span className="text-[#9CA3AF] font-normal">/ {callTarget}</span>
+                              {m.callTarget != null && <span className="text-[#9CA3AF] font-normal">/ {m.callTarget}</span>}
                             </span>
                           )}
                         </td>
@@ -692,7 +692,7 @@ export function MonitoringTeamPage({
                           ) : (
                             <span className={`text-[13.5px] font-semibold ${visitColors.textClass}`}>
                               {formatDecimalID(m.avgVisitPerDay)}{' '}
-                              <span className="text-[#9CA3AF] font-normal">/ {visitTarget}</span>
+                              {m.visitTarget != null && <span className="text-[#9CA3AF] font-normal">/ {m.visitTarget}</span>}
                             </span>
                           )}
                         </td>
@@ -715,7 +715,7 @@ export function MonitoringTeamPage({
                               {m.closedWon} Won
                             </span>
                             {' · '}
-                            <span>{m.closedLost} Lost · {m.closedNeutral || 0} Selesai</span>
+                            <span>{m.closedLost} Lost · {m.closedBySystem || 0} System</span>
                           </div>
                         </td>
 
@@ -818,13 +818,13 @@ export function MonitoringTeamPage({
                           <div>
                             <span className="text-[#6B7280]">Call </span>
                             <span className={`font-semibold ${callColors.textClass}`}>
-                              {formatDecimalID(m.avgCallPerDay)} / {callTarget}
+                              {formatDecimalID(m.avgCallPerDay)} {m.callTarget != null && `/ ${m.callTarget}`}
                             </span>
                           </div>
                           <div>
                             <span className="text-[#6B7280]">Visit </span>
                             <span className={`font-semibold ${visitColors.textClass}`}>
-                              {formatDecimalID(m.avgVisitPerDay)} / {visitTarget}
+                              {formatDecimalID(m.avgVisitPerDay)} {m.visitTarget != null && `/ ${m.visitTarget}`}
                             </span>
                           </div>
                         </div>
@@ -845,7 +845,7 @@ export function MonitoringTeamPage({
                             {m.closedWon} Won
                           </strong>
                           {' · '}
-                          {m.closedLost} Lost · {m.closedNeutral || 0} Selesai)
+                          {m.closedLost} Lost · {m.closedBySystem || 0} System)
                         </span>
                       </div>
                     </div>

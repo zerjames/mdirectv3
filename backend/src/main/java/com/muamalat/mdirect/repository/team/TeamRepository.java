@@ -24,14 +24,14 @@ public class TeamRepository {
     var params=LeadScopeSql.parameters(scope).addValue("members",members).addValue("today",today).addValue("startDate",start).addValue("endDate",end);
     var rows=jdbc.query("""
 SELECT l.assigned_to_user_id AS user_id,
- COUNT(*) FILTER(WHERE l.status_class_code<>'CLOSED' AND EXISTS(SELECT 1 FROM v_lead_activity_details la WHERE la.lead_id=l.lead_id AND (la.occurred_at AT TIME ZONE 'Asia/Jakarta')::date=:today))::int AS actioned,
- COUNT(*)::int AS total_leads,COUNT(*) FILTER(WHERE l.status_class_code<>'CLOSED')::int AS active,
- COUNT(*) FILTER(WHERE l.status_class_code='CLOSED')::int AS closed,
- COUNT(*) FILTER(WHERE fn_closed_result_class(l.status_class_code,l.outcome_type)='WON')::int AS closed_won,
- COUNT(*) FILTER(WHERE l.status_class_code<>'CLOSED' AND l.due_date<:today)::int AS overdue
+ COUNT(*) FILTER(WHERE l.status_class_code IN ('OPEN','PENDING') AND EXISTS(SELECT 1 FROM v_lead_activity_details la WHERE la.lead_id=l.lead_id AND (la.occurred_at AT TIME ZONE 'Asia/Jakarta')::date=:today))::int AS actioned,
+ COUNT(*)::int AS total_leads,COUNT(*) FILTER(WHERE l.status_class_code IN ('OPEN','PENDING'))::int AS active,
+ COUNT(*) FILTER(WHERE l.status_class_code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM'))::int AS closed,
+ COUNT(*) FILTER(WHERE l.status_class_code = 'CLOSED_WON')::int AS closed_won,
+ COUNT(*) FILTER(WHERE l.status_class_code IN ('OPEN','PENDING') AND l.due_date<:today)::int AS overdue
 FROM v_leads_enriched l WHERE l.assigned_to_user_id IN (:members) AND %s
- AND ((l.status_class_code<>'CLOSED' AND (l.created_at AT TIME ZONE 'Asia/Jakarta')::date<=:endDate)
- OR (l.status_class_code='CLOSED' AND (COALESCE(l.closed_at,l.updated_at,l.created_at) AT TIME ZONE 'Asia/Jakarta')::date BETWEEN :startDate AND :endDate))
+ AND ((l.status_class_code IN ('OPEN','PENDING') AND (l.created_at AT TIME ZONE 'Asia/Jakarta')::date<=:endDate)
+ OR (l.status_class_code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') AND (COALESCE(l.closed_at,l.updated_at,l.created_at) AT TIME ZONE 'Asia/Jakarta')::date BETWEEN :startDate AND :endDate))
 GROUP BY l.assigned_to_user_id
 """.formatted(LeadScopeSql.condition(scope)),params,(r,n)->new LeadCounts(uuid(r,"user_id"),r.getInt("actioned"),r.getInt("total_leads"),r.getInt("active"),r.getInt("closed"),r.getInt("closed_won"),r.getInt("overdue")));
     var result=new HashMap<UUID,LeadCounts>();rows.forEach(row->result.put(row.userId(),row));return result;

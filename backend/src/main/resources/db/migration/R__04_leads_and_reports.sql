@@ -89,12 +89,10 @@ BEGIN
             l.source_lead_id,l.source,l.source_code,l.channel_id,l.channel,l.channel_code,
             l.segment,l.segment_code,l.product,l.product_code,l.organization_unit_id AS unit_id,
             l.unit_code,l.unit_name,l.unit_region,l.amount,l.currency_code,l.status,l.status_class_code,
-            l.status_code,l.status_name,lower(l.outcome_type) AS outcome_type,
-            COALESCE(NULLIF(BTRIM(l.outcome_label),''),CASE lower(l.outcome_type)
-              WHEN 'system' THEN 'Closed By System' WHEN 'won' THEN 'Berhasil Closing' ELSE 'Tidak Lanjut' END) AS outcome_label,
+            l.status_code,l.status_name,
             l.is_closed_won,l.is_closed_by_system,
-            (l.status_class_code<>'CLOSED' AND l.due_date IS NOT NULL AND l.due_date<v_today) AS is_overdue,
-            CASE WHEN l.status_class_code<>'CLOSED' AND l.due_date IS NOT NULL AND l.due_date<v_today THEN GREATEST(0,v_today-l.due_date)::int ELSE 0 END AS overdue_days,
+            (l.status_class_code IN ('OPEN','PENDING') AND l.due_date IS NOT NULL AND l.due_date<v_today) AS is_overdue,
+            CASE WHEN l.status_class_code IN ('OPEN','PENDING') AND l.due_date IS NOT NULL AND l.due_date<v_today THEN GREATEST(0,v_today-l.due_date)::int ELSE 0 END AS overdue_days,
             l.is_priority_customer,l.due_date,l.expired_date,l.closed_at,l.remarks,
             l.assigned_to_user_id AS owner_user_id,l.owner_sales_account AS owner_nik,l.owner_name,
             EXISTS(SELECT 1 FROM v_lead_activity_details la WHERE la.lead_id=l.lead_id
@@ -123,14 +121,15 @@ BEGIN
         SELECT *
         FROM business_scoped os
         WHERE v_status = 'ALL'
-           OR (v_status = 'ACTIVE' AND os.status_class_code <> 'CLOSED')
-           OR (v_status IN ('OPEN', 'PENDING', 'CLOSED') AND os.status_class_code = v_status)
+           OR (v_status = 'CLOSED' AND os.status_class_code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM'))
+           OR (v_status = 'ACTIVE' AND os.status_class_code IN ('OPEN','PENDING'))
+           OR (v_status IN ('OPEN', 'PENDING', 'CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') AND os.status_class_code = v_status)
     ),
     date_filtered AS (
         SELECT *
         FROM status_filtered sf
         WHERE (
-            sf.status_class_code = 'CLOSED'
+            sf.status_class_code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM')
             AND (
                 (NOT v_is_past_archive AND sf.closed_key = v_today)
                 OR (
@@ -140,7 +139,7 @@ BEGIN
                 )
             )
         ) OR (
-            sf.status_class_code <> 'CLOSED'
+            sf.status_class_code IN ('OPEN','PENDING')
             AND (
                 (v_start IS NULL AND v_end IS NULL)
                 OR ((v_start IS NULL OR sf.created_key >= v_start) AND (v_end IS NULL OR sf.created_key <= v_end))
@@ -151,7 +150,7 @@ BEGIN
     qf_counts AS (
         SELECT
             COUNT(*)::int AS all_cnt,
-            COUNT(*) FILTER (WHERE status_class_code <> 'CLOSED' AND NOT is_overdue AND NOT actioned_today)::int AS follow_up_cnt,
+            COUNT(*) FILTER (WHERE status_class_code IN ('OPEN','PENDING') AND NOT is_overdue AND NOT actioned_today)::int AS follow_up_cnt,
             COUNT(*) FILTER (WHERE is_overdue)::int AS overdue_cnt,
             COUNT(*) FILTER (WHERE is_priority_customer)::int AS priority_cnt
         FROM date_filtered
@@ -166,7 +165,7 @@ BEGIN
                 ELSE CASE WHEN df.is_priority_customer THEN 4 ELSE 5 END
             END AS priority_score,
             COALESCE(
-                CASE WHEN df.is_overdue OR df.status_class_code = 'CLOSED' THEN COALESCE(df.closed_at, df.created_at) ELSE df.created_at END,
+                CASE WHEN df.is_overdue OR df.status_class_code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN COALESCE(df.closed_at, df.created_at) ELSE df.created_at END,
                 df.created_at
             ) AS sort_ts,
             COALESCE(df.closed_key::text, '0000-00-00') AS closed_date_key,
@@ -182,7 +181,7 @@ BEGIN
         FROM date_filtered df
         WHERE (
             v_qf = 'all'
-            OR (v_qf = 'follow-up' AND df.status_class_code <> 'CLOSED' AND NOT df.is_overdue AND NOT df.actioned_today)
+            OR (v_qf = 'follow-up' AND df.status_class_code IN ('OPEN','PENDING') AND NOT df.is_overdue AND NOT df.actioned_today)
             OR (v_qf = 'overdue' AND df.is_overdue)
             OR (v_qf = 'priority' AND df.is_priority_customer)
         )
@@ -231,8 +230,6 @@ BEGIN
                 'statusClassCode', f.status_class_code,
                 'statusCode', f.status_code,
                 'statusName', f.status_name,
-                'outcomeType', f.outcome_type,
-                'outcomeLabel', f.outcome_label,
                 'isClosedWon', f.is_closed_won
             ) || jsonb_build_object(
                 'dueDate', f.due_date,

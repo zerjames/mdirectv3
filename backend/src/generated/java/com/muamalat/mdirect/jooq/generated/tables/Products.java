@@ -4,10 +4,12 @@
 package com.muamalat.mdirect.jooq.generated.tables;
 
 
+import com.muamalat.mdirect.jooq.generated.Indexes;
 import com.muamalat.mdirect.jooq.generated.Keys;
 import com.muamalat.mdirect.jooq.generated.Public;
 import com.muamalat.mdirect.jooq.generated.tables.ContentTargetRules.ContentTargetRulesPath;
 import com.muamalat.mdirect.jooq.generated.tables.Leads.LeadsPath;
+import com.muamalat.mdirect.jooq.generated.tables.ProductGroups.ProductGroupsPath;
 
 import java.time.OffsetDateTime;
 import java.util.Arrays;
@@ -18,6 +20,7 @@ import java.util.UUID;
 import org.jooq.Condition;
 import org.jooq.Field;
 import org.jooq.ForeignKey;
+import org.jooq.Index;
 import org.jooq.InverseForeignKey;
 import org.jooq.Name;
 import org.jooq.Path;
@@ -88,6 +91,16 @@ public class Products extends TableImpl<Record> {
      */
     public final TableField<Record, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false).defaultValue(DSL.field(DSL.raw("CURRENT_TIMESTAMP"), SQLDataType.TIMESTAMPWITHTIMEZONE)), this, "");
 
+    /**
+     * The column <code>public.products.product_group_id</code>.
+     */
+    public final TableField<Record, UUID> PRODUCT_GROUP_ID = createField(DSL.name("product_group_id"), SQLDataType.UUID, this, "");
+
+    /**
+     * The column <code>public.products.description</code>.
+     */
+    public final TableField<Record, String> DESCRIPTION = createField(DSL.name("description"), SQLDataType.CLOB, this, "");
+
     private Products(Name alias, Table<Record> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
     }
@@ -156,6 +169,11 @@ public class Products extends TableImpl<Record> {
     }
 
     @Override
+    public List<Index> getIndexes() {
+        return Arrays.asList(Indexes.PRODUCTS_GROUP);
+    }
+
+    @Override
     public UniqueKey<Record> getPrimaryKey() {
         return Keys.PRODUCTS_PKEY;
     }
@@ -163,6 +181,24 @@ public class Products extends TableImpl<Record> {
     @Override
     public List<UniqueKey<Record>> getUniqueKeys() {
         return Arrays.asList(Keys.PRODUCTS_CODE_KEY);
+    }
+
+    @Override
+    public List<ForeignKey<Record, ?>> getReferences() {
+        return Arrays.asList(Keys.PRODUCTS__PRODUCTS_PRODUCT_GROUP_ID_FKEY);
+    }
+
+    private transient ProductGroupsPath _productGroups;
+
+    /**
+     * Get the implicit join path to the <code>public.product_groups</code>
+     * table.
+     */
+    public ProductGroupsPath productGroups() {
+        if (_productGroups == null)
+            _productGroups = new ProductGroupsPath(this, Keys.PRODUCTS__PRODUCTS_PRODUCT_GROUP_ID_FKEY, null);
+
+        return _productGroups;
     }
 
     private transient ContentTargetRulesPath _contentTargetRules;

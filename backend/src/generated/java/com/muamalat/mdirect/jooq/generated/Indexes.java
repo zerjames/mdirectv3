@@ -13,6 +13,8 @@ import com.muamalat.mdirect.jooq.generated.tables.LeadEvents;
 import com.muamalat.mdirect.jooq.generated.tables.Leads;
 import com.muamalat.mdirect.jooq.generated.tables.LeaveRequests;
 import com.muamalat.mdirect.jooq.generated.tables.Positions;
+import com.muamalat.mdirect.jooq.generated.tables.Products;
+import com.muamalat.mdirect.jooq.generated.tables.Targets;
 import com.muamalat.mdirect.jooq.generated.tables.UserAssignments;
 import com.muamalat.mdirect.jooq.generated.tables.UserTargets;
 
@@ -62,5 +64,7 @@ public class Indexes {
     public static final Index LEAVE_REQUEST_QUEUE = Internal.createIndex(DSL.name("leave_request_queue"), LeaveRequests.LEAVE_REQUESTS, new OrderField[] { LeaveRequests.LEAVE_REQUESTS.APPROVER_POSITION_ID, LeaveRequests.LEAVE_REQUESTS.STATUS_ID, LeaveRequests.LEAVE_REQUESTS.SUBMITTED_AT }, false);
     public static final Index POSITIONS_PARENT = Internal.createIndex(DSL.name("positions_parent"), Positions.POSITIONS, new OrderField[] { Positions.POSITIONS.REPORTS_TO_POSITION_ID }, false);
     public static final Index POSITIONS_UNIT = Internal.createIndex(DSL.name("positions_unit"), Positions.POSITIONS, new OrderField[] { Positions.POSITIONS.ORGANIZATION_UNIT_ID }, false);
+    public static final Index PRODUCTS_GROUP = Internal.createIndex(DSL.name("products_group"), Products.PRODUCTS, new OrderField[] { Products.PRODUCTS.PRODUCT_GROUP_ID }, false);
+    public static final Index TARGET_MASTER_KEY = Internal.createIndex(DSL.name("target_master_key"), Targets.TARGETS, new OrderField[] { Targets.TARGETS.METRIC_KEY }, true);
     public static final Index TARGETS_BY_TARGET = Internal.createIndex(DSL.name("targets_by_target"), UserTargets.USER_TARGETS, new OrderField[] { UserTargets.USER_TARGETS.TARGET_ID }, false);
 }

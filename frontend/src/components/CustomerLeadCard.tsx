@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowRightLeft, Check, Crown, Image, MapPin, MessageSquare, Trash2, X } from 'lucide-react';
+import { Circle, ArrowRight, ArrowRightLeft, Check, Crown, Image, MapPin, MessageSquare, Trash2, X } from 'lucide-react';
 import { Lead, formatDateID, formatIDR } from '../api';
 import { FollowUpProgress } from './FollowUpProgress';
 
@@ -50,8 +50,8 @@ export function CustomerLeadCard({ group, today, date, selectedIds = [], onToggl
     <div className="divide-y divide-[#F3F4F6]">{group.leads.map(lead => {
       const done = isDone(lead), eligibleLead = isLeadEligible(lead, today);
       const closed = lead.status === 'Closed';
-      const label = lead.isClosedBySystem ? 'Closed by System' : lead.isOverdue ? 'Overdue' : closed ? (lead.outcomeLabel || lead.statusName || 'Closed') : lead.status;
-      const badge = lead.isClosedBySystem || lead.isOverdue || lead.outcomeType === 'lost' ? 'bg-red-50 text-red-700 border-red-100' : closed && lead.outcomeType === 'won' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' : closed ? 'bg-slate-50 text-slate-600 border-slate-200' : lead.status === 'Pending' ? 'bg-amber-50 text-amber-800 border-amber-100' : 'bg-[#F4EFFB] text-[#5B2C91] border-[#E9DFF4]';
+      const label = lead.isOverdue ? 'Overdue' : lead.status;
+      const badge = lead.isClosedBySystem || lead.isOverdue || lead.statusClassCode === 'CLOSED_LOST' ? 'bg-red-50 text-red-700 border-red-100' : closed && lead.statusClassCode === 'CLOSED_WON' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' : closed ? 'bg-slate-50 text-slate-600 border-slate-200' : lead.status === 'Pending' ? 'bg-amber-50 text-amber-800 border-amber-100' : 'bg-[#F4EFFB] text-[#5B2C91] border-[#E9DFF4]';
       return <div key={lead.leadId} className={`px-3.5 py-3 ${showProgress && done ? 'bg-[#FAFCFB]' : ''}`}>
         <div className="flex items-start gap-2">
           {onToggle && <input type="checkbox" aria-label={`Pilih ${lead.product} ${group.clientName}`} checked={selectedIds.includes(lead.leadId)} disabled={!eligibleLead} onChange={() => onToggle(lead)} className="mt-1 h-4 w-4 shrink-0 accent-[#5B2C91]" />}
@@ -59,7 +59,12 @@ export function CustomerLeadCard({ group, today, date, selectedIds = [], onToggl
             <p className="mt-1 text-[10.5px] text-[#6B7280]">{lead.segment} · {lead.channel || 'Non Kebun'}</p>
             {showProgress && lead.lastVisitLocation && <p title={lead.lastVisitLocation} className="mt-1 flex min-w-0 items-center gap-1 text-[10px] text-[#6B7280]"><MapPin className="h-3 w-3 shrink-0" /><span className="truncate">{lead.lastVisitLocation}</span></p>}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[10.5px]"><span className="text-[#6B7280]">{lead.dueDate ? formatDateID(lead.dueDate) : 'Tanpa tenggat'}</span><strong className="text-[12px] text-[#111827]">{formatIDR(lead.amount)}</strong></div>
-            {showProgress && done && <p className="mt-1.5 flex items-center gap-1 text-[10px] font-medium text-[#047857]"><Check className="h-3 w-3" />Sudah follow-up · {date}</p>}
+            {showProgress && (
+              <span className={`mt-1.5 flex items-center gap-1 text-[10px] font-medium ${done ? 'text-emerald-700' : 'text-gray-500'}`}>
+                {done ? <Check className="h-3 w-3" /> : <Circle className="h-3 w-3" />}
+                {done ? 'Sudah' : 'Belum'} follow-up · {date}
+              </span>
+            )}
             {showProgress && Boolean(lead.photoCount || lead.commentCount) && <div className="mt-1.5 flex gap-2 text-[10px] text-[#9CA3AF]">{Boolean(lead.photoCount) && <span title="Foto aktivitas" className="inline-flex items-center gap-1"><Image className="h-3 w-3" />{lead.photoCount}</span>}{Boolean(lead.commentCount) && <span title="Komentar" className="inline-flex items-center gap-1"><MessageSquare className="h-3 w-3" />{lead.commentCount}</span>}</div>}
           </div>
           {onRemove && <button type="button" aria-label={`Hapus ${lead.product} ${group.clientName}`} onClick={() => onRemove(lead.leadId)} className="rounded p-1 text-[#9CA3AF] hover:bg-red-50 hover:text-red-600"><X className="h-3.5 w-3.5" /></button>}

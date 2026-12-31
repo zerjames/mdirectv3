@@ -12,7 +12,7 @@ public record LeadState(
     LocalDate dueDate,
     LocalDate expiredDate) {
   public boolean isClosed() {
-    return "CLOSED".equalsIgnoreCase(statusClass);
+    return statusClass != null && statusClass.startsWith("CLOSED_");
   }
 
   public boolean isOverdue(LocalDate today) {

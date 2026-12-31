@@ -37,8 +37,8 @@ interface VisitMapCardProps {
   onOpenLead: (leadId: string) => void;
 }
 
-type VisitOutcomeKey = 'pending' | 'closed_won' | 'closed_lost' | 'closed_neutral';
-type StatusFilter = 'ALL' | 'PENDING' | 'CLOSED_WON' | 'CLOSED_LOST' | 'CLOSED_NEUTRAL';
+type VisitOutcomeKey = 'pending' | 'closed_won' | 'closed_lost' | 'closed_by_system';
+type StatusFilter = 'ALL' | 'PENDING' | 'CLOSED_WON' | 'CLOSED_LOST' | 'CLOSED_BY_SYSTEM';
 
 interface VisitCluster {
   key: string;
@@ -49,7 +49,7 @@ interface VisitCluster {
 
 const DEFAULT_CENTER: [number, number] = [-6.22497, 106.83081];
 
-function getOutcomeDisplay(outcome: VisitOutcomeKey, labelOverride?: string): {
+function getOutcomeDisplay(outcome: VisitOutcomeKey): {
   label: string;
   pinFill: string;
   pinHalo: string;
@@ -58,17 +58,17 @@ function getOutcomeDisplay(outcome: VisitOutcomeKey, labelOverride?: string): {
 } {
   if (outcome === 'closed_won') {
     return {
-      label: labelOverride || 'Closed Won',
+      label: 'Closed Won',
       pinFill: '#059669',
       pinHalo: 'rgba(5,150,105,0.26)',
       badgeClass: 'bg-[#ECFDF5] border border-[#A7F3D0] text-[#059669]',
       popupStyle: 'background:#ECFDF5;color:#059669;border:1px solid #A7F3D0;',
     };
   }
-  if (outcome === 'closed_neutral') return {label: labelOverride || 'Selesai aktivitas', pinFill: '#94A3B8', pinHalo: 'rgba(148,163,184,0.26)', badgeClass: 'bg-gray-100 text-slate-600', popupStyle: 'background:#F1F5F9;color:#475569;'};
+  if (outcome === 'closed_by_system') return {label: 'Closed by System', pinFill: '#94A3B8', pinHalo: 'rgba(148,163,184,0.26)', badgeClass: 'bg-gray-100 text-slate-600', popupStyle: 'background:#F1F5F9;color:#475569;'};
   if (outcome === 'closed_lost') {
     return {
-      label: labelOverride || 'Closed Lost',
+      label: 'Closed Lost',
       pinFill: '#6B7280',
       pinHalo: 'rgba(107,114,128,0.26)',
       badgeClass: 'bg-[#F3F4F6] border border-[#D1D5DB] text-[#6B7280]',
@@ -76,7 +76,7 @@ function getOutcomeDisplay(outcome: VisitOutcomeKey, labelOverride?: string): {
     };
   }
   return {
-    label: labelOverride || 'Pending',
+    label: 'Pending',
     pinFill: '#C59B48',
     pinHalo: 'rgba(197,155,72,0.28)',
     badgeClass: 'bg-[#FEF9EC] border border-[#E7C983] text-[#92610B]',
@@ -148,16 +148,16 @@ function createClusterPinIcon(visits: VisitMapPoint[], hasSelected: boolean): L.
   let wonCount = 0;
   let lostCount = 0;
   let pendingCount = 0;
-  let neutralCount=0;
+  let systemCount=0;
   for (const v of visits) {
     if (v.outcome === 'closed_won') wonCount += 1;
     else if (v.outcome === 'closed_lost') lostCount += 1;
-    else if(v.outcome === 'closed_neutral') neutralCount+=1;
+    else if(v.outcome === 'closed_by_system') systemCount+=1;
     else pendingCount += 1;
   }
 
   const activeTypes = [
-    neutralCount > 0 ? {count:neutralCount,color:'#94A3B8',halo:'rgba(148,163,184,0.26)'} : null,
+    systemCount > 0 ? {count:systemCount,color:'#94A3B8',halo:'rgba(148,163,184,0.26)'} : null,
     wonCount > 0 ? { count: wonCount, color: '#059669', halo: 'rgba(5,150,105,0.28)' } : null,
     lostCount > 0 ? { count: lostCount, color: '#6B7280', halo: 'rgba(107,114,128,0.28)' } : null,
     pendingCount > 0 ? { count: pendingCount, color: '#C59B48', halo: 'rgba(197,155,72,0.30)' } : null,
@@ -243,7 +243,7 @@ function buildDesktopPopupHtml(v: VisitMapPoint): string {
   const safeActivity = escapeHtml(`${v.activityType} — ${v.closedResult || v.statusName || v.activityResult}`);
   const safeTime = escapeHtml(formatDateTimeID(v.visitedAt));
   const safeAmount = escapeHtml(formatIDR(v.amount));
-  const vis = getOutcomeDisplay(v.outcome, v.outcomeLabel);
+  const vis = getOutcomeDisplay(v.outcome);
   const safeStatus = escapeHtml(vis.label);
   const mapsHref = `https://www.google.com/maps?q=${encodeURIComponent(`${v.lat},${v.lng}`)}`;
 
@@ -285,7 +285,7 @@ function buildClusterPopupHtml(cluster: VisitCluster): string {
   const rows = cluster.visits
     .slice(0, 8)
     .map((v) => {
-      const vis = getOutcomeDisplay(v.outcome, v.outcomeLabel);
+      const vis = getOutcomeDisplay(v.outcome);
       const safeRm = escapeHtml(v.rmName || v.rmNik || 'RM');
       const safeSub = escapeHtml(formatVisitSubtext(v));
       return `
@@ -766,7 +766,7 @@ export function VisitMapCard({
                 { key: 'PENDING', label: 'Pending', count: statusCounts.pending },
                 { key: 'CLOSED_WON', label: 'Closed Won', count: statusCounts.closedWon },
                 { key: 'CLOSED_LOST', label: 'Closed Lost', count: statusCounts.closedLost },
-                  { key: 'CLOSED_NEUTRAL', label: 'Selesai aktivitas', count: statusCounts.closedNeutral || 0 },
+                  { key: 'CLOSED_BY_SYSTEM', label: 'Closed by System', count: statusCounts.closedBySystem || 0 },
               ] as const
             ).map((opt) => {
               const active = statusFilter === opt.key;
@@ -962,7 +962,7 @@ export function VisitMapCard({
                         Won: {bg.closedWonCount}
                       </span>
                       <span className="px-2 py-0.5 rounded-full bg-[#F3F4F6] border border-[#D1D5DB] text-[#6B7280]">
-                        Lost: {bg.closedLostCount} ? Selesai: {bg.closedNeutralCount || 0}
+                        Lost: {bg.closedLostCount} · System: {bg.closedBySystemCount || 0}
                       </span>
                     </div>
 
@@ -986,7 +986,7 @@ export function VisitMapCard({
               positionedVisits.map((v) => {
                 const isSelected = v.id === selectedVisit?.id;
                 const shortStreet = formatShortStreetAddress(v.visitLocation);
-                const vis = getOutcomeDisplay(v.outcome, v.outcomeLabel);
+                const vis = getOutcomeDisplay(v.outcome);
                 return (
                   <div
                     key={v.id}
@@ -1088,7 +1088,7 @@ export function VisitMapCard({
 
       {/* Mobile Bottom Sheet Detail Kunjungan */}
       {!isBranchSummaryMode && mobileSheetVisit && (() => {
-        const sheetVis = getOutcomeDisplay(mobileSheetVisit.outcome, mobileSheetVisit.outcomeLabel);
+        const sheetVis = getOutcomeDisplay(mobileSheetVisit.outcome);
         const sheetStreet = formatShortStreetAddress(mobileSheetVisit.visitLocation);
         return (
           <div

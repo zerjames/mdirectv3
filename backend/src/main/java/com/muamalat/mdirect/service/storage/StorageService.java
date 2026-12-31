@@ -4,7 +4,10 @@ import com.muamalat.mdirect.config.StorageProperties;
 import com.muamalat.mdirect.exception.*;
 import io.minio.*;
 import io.minio.http.Method;
+import java.io.IOException;
 import java.io.InputStream;
+import javax.imageio.ImageIO;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -27,6 +30,31 @@ public class StorageService {
     this.storage = storage;
     this.publicStorage = publicStorage;
     this.properties = properties;
+  }
+
+  public String uploadAvatar(MultipartFile photo, String folder) {
+    if (photo.isEmpty() || photo.getSize() > Math.min(properties.maxFileSize(), 6L * 1024 * 1024))
+      throw BusinessException.badRequest("Ukuran foto harus antara 1 byte dan 6 MB.");
+    try (var input = new MemoryCacheImageInputStream(photo.getInputStream())) {
+      var readers = ImageIO.getImageReaders(input);
+      if (!readers.hasNext()) throw BusinessException.badRequest("File gambar tidak valid.");
+      var reader = readers.next();
+      try {
+        reader.setInput(input);
+        String type = "image/" + reader.getFormatName().toLowerCase(Locale.ROOT);
+        if (!Set.of("image/jpeg", "image/png", "image/webp").contains(type)
+            || !type.equalsIgnoreCase(photo.getContentType()))
+          throw BusinessException.badRequest("Gunakan foto JPEG, PNG, atau WebP.");
+        if ((long) reader.getWidth(0) * reader.getHeight(0) > 25000000L)
+          throw BusinessException.badRequest("Resolusi foto maksimal 25 megapiksel.");
+        reader.read(0);
+      } finally {
+        reader.dispose();
+      }
+    } catch (IOException | IllegalArgumentException e) {
+      throw BusinessException.badRequest("File foto tidak dapat dibaca.");
+    }
+    return upload(List.of(photo), folder, true).getFirst();
   }
 
   public List<String> upload(List<MultipartFile> files, String prefix, boolean imagesOnly) {

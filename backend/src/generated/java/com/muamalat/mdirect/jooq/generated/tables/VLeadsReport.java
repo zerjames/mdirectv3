@@ -82,11 +82,6 @@ public class VLeadsReport extends TableImpl<Record> {
     public final TableField<Record, String> STATUS_CLASS_CODE = createField(DSL.name("status_class_code"), SQLDataType.VARCHAR(80), this, "");
 
     /**
-     * The column <code>public.v_leads_report.outcome_type</code>.
-     */
-    public final TableField<Record, String> OUTCOME_TYPE = createField(DSL.name("outcome_type"), SQLDataType.VARCHAR(16), this, "");
-
-    /**
      * The column <code>public.v_leads_report.is_pipeline_amount</code>.
      */
     public final TableField<Record, Boolean> IS_PIPELINE_AMOUNT = createField(DSL.name("is_pipeline_amount"), SQLDataType.BOOLEAN, this, "");
@@ -198,8 +193,7 @@ public class VLeadsReport extends TableImpl<Record> {
          l.lead_type_id,
          lt.code AS lead_type_code,
          sc.code AS status_class_code,
-         st.outcome_type,
-         (((sc.code)::text <> 'CLOSED'::text) OR (((sc.code)::text = 'CLOSED'::text) AND ((st.outcome_type)::text = 'WON'::text))) AS is_pipeline_amount,
+         (((sc.code)::text = ANY ((ARRAY['OPEN'::character varying, 'PENDING'::character varying])::text[])) OR ((sc.code)::text = 'CLOSED_WON'::text)) AS is_pipeline_amount,
          l.created_at,
          ((COALESCE(l.closed_at, l.updated_at, l.created_at) AT TIME ZONE 'Asia/Jakarta'::text))::date AS effective_close_date,
          COALESCE(((last_act.occurred_at AT TIME ZONE 'Asia/Jakarta'::text))::date, ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Jakarta'::text))::date) AS record_date,
@@ -210,23 +204,19 @@ public class VLeadsReport extends TableImpl<Record> {
          lt.name AS leads_type,
          COALESCE(last_act.activity_name, 'System'::character varying) AS activity,
              CASE
-                 WHEN ((sc.code)::text = 'CLOSED'::text) THEN st.name
+                 WHEN ((sc.code)::text = ANY ((ARRAY['CLOSED_WON'::character varying, 'CLOSED_LOST'::character varying, 'CLOSED_BY_SYSTEM'::character varying])::text[])) THEN st.name
                  ELSE COALESCE(last_act.result_name, st.name)
              END AS result,
          ((l.created_at AT TIME ZONE 'Asia/Jakarta'::text))::date AS created_date,
          l.expired_date,
              CASE
-                 WHEN ((sc.code)::text = 'CLOSED'::text) THEN ((COALESCE(l.closed_at, l.updated_at) AT TIME ZONE 'Asia/Jakarta'::text))::date
+                 WHEN ((sc.code)::text = ANY ((ARRAY['CLOSED_WON'::character varying, 'CLOSED_LOST'::character varying, 'CLOSED_BY_SYSTEM'::character varying])::text[])) THEN ((COALESCE(l.closed_at, l.updated_at) AT TIME ZONE 'Asia/Jakarta'::text))::date
                  ELSE NULL::date
              END AS close_date,
          p.name AS product,
          seg.name AS product_category,
          COALESCE(l.amount, (0)::numeric) AS amount,
-             CASE sc.code
-                 WHEN 'CLOSED'::text THEN 'Closed'::text
-                 WHEN 'PENDING'::text THEN 'Pending'::text
-                 ELSE 'Open'::text
-             END AS status,
+         (sc.name)::text AS status,
          GREATEST(0, (((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Jakarta'::text))::date - ((l.created_at AT TIME ZONE 'Asia/Jakarta'::text))::date)) AS aging,
          COALESCE(l.remarks, ''::text) AS remarks
         FROM (((((((((((leads l

@@ -242,7 +242,7 @@ BEGIN
     IF v_owner <> p_actor THEN
         RAISE EXCEPTION 'Anda tidak memiliki akses untuk tindakan ini.' USING ERRCODE = 'P0403';
     END IF;
-    IF v_sc_code = 'CLOSED' THEN
+    IF v_sc_code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN
         RAISE EXCEPTION 'Lead sudah berstatus Closed / Closed By System dan tidak dapat di-follow up lagi.' USING ERRCODE = 'P0409';
     END IF;
     IF (v_due IS NOT NULL AND v_due < v_today) OR (v_exp IS NOT NULL AND v_exp < v_today) THEN
@@ -335,7 +335,7 @@ BEGIN
     FROM statuses st JOIN status_classes sc ON sc.id = st.status_class_id
     WHERE st.id = v_lead.current_status_id;
 
-    IF v_cur_sc = 'CLOSED' THEN
+    IF v_cur_sc IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN
         RAISE EXCEPTION 'Lead sudah berstatus Closed / Closed By System dan tidak dapat di-follow up lagi.' USING ERRCODE = 'P0409';
     END IF;
     IF (v_lead.due_date IS NOT NULL AND v_lead.due_date < v_today)
@@ -391,13 +391,13 @@ BEGIN
     UPDATE leads
     SET current_status_id = v_st_id,
         due_date = COALESCE(p_next_action_date, due_date),
-        closed_at = CASE WHEN v_st_sc = 'CLOSED' THEN v_now ELSE NULL END,
+        closed_at = CASE WHEN v_st_sc IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN v_now ELSE NULL END,
         updated_at = v_now
     WHERE id = p_lead_id;
 
     RETURN jsonb_build_object(
         'activityId', v_activity_id,
-        'statusAfter', CASE v_st_sc WHEN 'CLOSED' THEN 'Closed' WHEN 'PENDING' THEN 'Pending' ELSE 'Open' END
+        'statusAfter', CASE WHEN v_st_sc IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN 'Closed' WHEN v_st_sc='PENDING' THEN 'Pending' ELSE 'Open' END
     );
 END;
 $$;
@@ -681,7 +681,7 @@ BEGIN
         FROM leads l
         JOIN statuses st ON st.id = l.current_status_id
         JOIN status_classes sc ON sc.id = st.status_class_id
-        WHERE sc.code <> 'CLOSED'
+        WHERE sc.code IN ('OPEN','PENDING')
           AND (l.due_date < v_today OR l.expired_date < v_today)
         ORDER BY l.id
         LIMIT GREATEST(1, COALESCE(p_limit, 500))
