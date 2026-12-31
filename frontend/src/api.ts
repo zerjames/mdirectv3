@@ -36,6 +36,7 @@ export interface AttendanceRecord {
 }
 
 export interface User {
+  avatarUrl?: string | null;
   userId: string;
   username: string;
   salesAccount: string;
@@ -94,11 +95,9 @@ export interface Lead {
   amount: number;
   currencyCode?: string;
   status: string;
-  statusClassCode?: 'OPEN' | 'PENDING' | 'CLOSED' | string;
+  statusClassCode?: 'OPEN' | 'PENDING' | 'CLOSED_WON' | 'CLOSED_LOST' | 'CLOSED_BY_SYSTEM' | string;
   statusCode?: string;
   statusName?: string;
-  outcomeType?: 'won' | 'lost' | 'system' | 'neutral' | string;
-  outcomeLabel?: string | null;
   isClosedWon?: boolean;
   dueDate: string;
   expiredDate?: string | null;
@@ -135,7 +134,7 @@ export interface CalendarData {
   coverage: { dataComplete: boolean; missingYears: number[] };
   holidays: { date: string; kind: 'NATIONAL_HOLIDAY' | 'COLLECTIVE_LEAVE'; name: string }[];
   leaves: { leaveRequestId: string; startDate: string; endDate: string; name: string; statusCode: string; reason: string }[];
-  appointments: { leadId: string; customerId: string; clientName: string; referenceNo: string; product: string; date: string; remarks?: string; completed: boolean }[];
+  appointments: { customerPhotoUrl?: string | null; leadId: string; customerId: string; clientName: string; referenceNo: string; product: string; date: string; remarks?: string; completed: boolean }[];
 }
 export interface LeadRateStats { date: string; percent: number | null; total: number; open?: number; pending?: number; closed?: number; won?: number; }
 
@@ -270,6 +269,8 @@ export interface LeadComment {
 }
 
 export interface TeamMember {
+  callTarget?: number | null;
+  visitTarget?: number | null;
   userId: string;
   username?: string;
   salesAccount: string;
@@ -291,7 +292,7 @@ export interface TeamMember {
   closedTotal: number;
   closedWon: number;
   closedLost: number;
-  closedNeutral?: number;
+  closedBySystem?: number;
   activeCount: number;
   closedCount: number;
   closedWonCount?: number;
@@ -344,7 +345,7 @@ export interface BranchHeadSummary {
   totalClosedTotal: number;
   totalClosedWon: number;
   totalClosedLost: number;
-  totalClosedNeutral?: number;
+  totalClosedBySystem?: number;
 }
 
 export interface MonitoringTeamResponse {
@@ -366,8 +367,8 @@ export interface MonitoringTeamResponse {
   endDate: string;
   rangeDays: number;
   workingDays?: number;
-  callTargetPerDay: number;
-  visitTargetPerDay: number;
+  callTargetPerDay: number | null;
+  visitTargetPerDay: number | null;
 }
 
 export interface AssignableRm {
@@ -451,6 +452,7 @@ export interface LeaveRequest {
 }
 
 export interface DashboardDonutSegment {
+  statusClassCode: string;
   key: string;
   label: string;
   shortLabel: string;
@@ -501,10 +503,10 @@ export interface DashboardSummary {
   totalVisits: number;
   avgCallPerDay: number | null;
   avgVisitPerDay: number | null;
-  callTargetPerDay: number;
-  visitTargetPerDay: number;
-  chartCallTarget: number;
-  chartVisitTarget: number;
+  callTargetPerDay: number | null;
+  visitTargetPerDay: number | null;
+  chartCallTarget: number | null;
+  chartVisitTarget: number | null;
   dailySummary: {
     leadsCreated: number;
     followUpActivities: number;
@@ -541,7 +543,6 @@ export interface DashboardSummary {
     closedCount: number;
     closedWonCount: number;
     closedLostCount: number;
-  closedNeutralCount?: number;
     closedBySystemCount: number;
     overdueCount: number;
     pendingCount: number;
@@ -562,7 +563,7 @@ export interface DashboardSummary {
   isHqBranchView: boolean;
   hqBranchHeads: BranchHeadSummary[];
   downlineSummary: TeamMember[];
-  targets: UserTarget[];
+  targets: (UserTarget & { metricKey: string; unit: string; targetIds: string[] })[];
   unreadContentCount: number;
 }
 
@@ -583,8 +584,8 @@ export interface VisitMapApiItem {
   statusCode?: string | null;
   statusName?: string | null;
   closedResult?: string | null;
-  outcome: 'pending' | 'closed_won' | 'closed_lost' | 'closed_neutral';
-  outcomeLabel: string;
+  statusClassCode: string;
+  outcome: 'pending' | 'closed_won' | 'closed_lost' | 'closed_by_system';
   amount: number;
   activityType: string;
   activityResult: string;
@@ -618,7 +619,7 @@ export interface VisitMapBranchCluster {
   pendingCount: number;
   closedWonCount: number;
   closedLostCount: number;
-  closedNeutralCount?: number;
+  closedBySystemCount?: number;
   totalCount: number;
   totalAmount: number;
   centerLat: number;
@@ -632,7 +633,7 @@ export interface VisitMapResponse {
     pending: number;
     closedWon: number;
     closedLost: number;
-  closedNeutral?: number;
+  closedBySystem?: number;
   };
   branchOptions: VisitMapBranchOption[];
   rmOptions: VisitMapRmOption[];
@@ -755,6 +756,12 @@ export const api = {
     }),
   logout: () =>
     req<{ message: string }>('/api/v1/auth/logout', { method: 'POST' }),
+  uploadAvatar: (photo: File, leadId?: string) => {
+    const body = new FormData();
+    body.append('photo', photo);
+    const path = leadId ? `/api/v1/leads/${leadId}/customer/avatar` : '/api/v1/users/me/avatar';
+    return req<{ avatarUrl: string }>(path, { method: 'PUT', body });
+  },
   me: () => req<User>('/api/v1/auth/me'),
   master: () => req<MasterData>('/api/v1/master'),
   calendar: (startDate: string, endDate: string, opts?: {signal?: AbortSignal}) => req<CalendarData>(`/api/v1/calendar?startDate=${startDate}&endDate=${endDate}`, {signal:opts?.signal}),

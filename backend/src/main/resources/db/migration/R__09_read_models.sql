@@ -4,7 +4,7 @@ CREATE OR REPLACE VIEW v_lead_activity_details AS
 SELECT a.id AS lead_activity_id, la.lead_id, u.sales_account AS actor_nik, u.full_name AS actor_name,
        at.code AS activity_type_code, at.name AS activity_type, st.code AS status_code,
        st.name AS activity_result,
-       CASE sc.code WHEN 'CLOSED' THEN 'Closed' WHEN 'PENDING' THEN 'Pending' ELSE 'Open' END AS status_after,
+       CASE WHEN sc.code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN 'Closed' WHEN sc.code='PENDING' THEN 'Pending' ELSE 'Open' END AS status_after,
        sc.code AS status_class_code, la.next_action_date, COALESCE(la.remarks,a.description) AS remarks,
        a.photo_keys, a.location_address AS visit_location, a.latitude::double precision AS visit_lat,
        a.longitude::double precision AS visit_lng, a.occurred_at, a.created_at, a.performed_by
@@ -24,7 +24,7 @@ SELECT e.id AS event_id, e.lead_id, et.code AS event_type_code, et.name AS event
        prev_u.full_name AS previous_owner_name, prev_u.sales_account AS previous_owner_sales_account,
        new_u.full_name AS new_owner_name, new_u.sales_account AS new_owner_sales_account,
        st.name AS new_status_name,
-       CASE sc.code WHEN 'CLOSED' THEN 'Closed' WHEN 'PENDING' THEN 'Pending' ELSE 'Open' END AS status_after,
+       CASE WHEN sc.code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN 'Closed' WHEN sc.code='PENDING' THEN 'Pending' ELSE 'Open' END AS status_after,
        e.remarks, e.occurred_at, e.created_at
 FROM lead_events e JOIN lead_event_types et ON et.id=e.event_type_id
 LEFT JOIN users u ON u.id=e.actor_user_id LEFT JOIN users prev_u ON prev_u.id=e.previous_owner_id
@@ -90,7 +90,7 @@ SELECT ur.user_id,r.code FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHER
 
 CREATE OR REPLACE VIEW v_user_targets AS
 SELECT ut.user_id,t.id AS target_id,t.name,t.target_value,t.description
-FROM user_targets ut JOIN targets t ON t.id=ut.target_id WHERE t.is_active;
+FROM user_targets ut JOIN targets t ON t.id=ut.target_id WHERE t.is_active AND t.target_value IS NOT NULL;
 
 CREATE OR REPLACE VIEW v_user_unread_counts AS
 SELECT user_id,count(*)::integer AS unread_count FROM content_deliveries WHERE NOT is_read GROUP BY user_id;
@@ -98,7 +98,7 @@ SELECT user_id,count(*)::integer AS unread_count FROM content_deliveries WHERE N
 CREATE OR REPLACE VIEW v_user_active_lead_counts AS
 SELECT l.assigned_to_user_id AS user_id,count(*)::integer AS active_lead_count
 FROM leads l JOIN statuses s ON s.id=l.current_status_id JOIN status_classes sc ON sc.id=s.status_class_id
-WHERE sc.code<>'CLOSED' GROUP BY l.assigned_to_user_id;
+WHERE sc.code IN ('OPEN','PENDING') GROUP BY l.assigned_to_user_id;
 
 CREATE OR REPLACE VIEW v_org_supervisor_users AS
 SELECT DISTINCT a.user_id FROM v_active_user_assignments a JOIN positions child
@@ -140,7 +140,7 @@ SELECT id,code,name,requires_geotag,kpi_channel,is_active FROM activity_types;
 
 CREATE OR REPLACE VIEW v_selectable_status_metadata AS
 SELECT s.id,s.code,s.name,sc.code AS status_class_code,
-       CASE sc.code WHEN 'CLOSED' THEN 'Closed' WHEN 'PENDING' THEN 'Pending' ELSE 'Open' END AS status_title,
+       sc.name::text AS status_title,
        s.is_active AND sc.is_active AND s.is_selectable_result AS is_active
 FROM statuses s JOIN status_classes sc ON sc.id=s.status_class_id;
 
@@ -151,7 +151,8 @@ CREATE OR REPLACE VIEW v_calendar_coverage_years AS SELECT year,source_url,verif
 
 CREATE OR REPLACE VIEW v_calendar_appointments AS
 SELECT l.id AS lead_id,l.assigned_to_user_id,c.id AS customer_id,c.name AS client_name,c.reference_no,
-       p.name AS product,latest.next_action_date,latest.remarks,(sc.code='CLOSED') AS completed
+       p.name AS product,latest.next_action_date,latest.remarks,(sc.code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM')) AS completed,
+       c.avatar_object_key AS customer_avatar_object_key
 FROM leads l JOIN customers c ON c.id=l.customer_id JOIN products p ON p.id=l.product_id
 JOIN statuses st ON st.id=l.current_status_id JOIN status_classes sc ON sc.id=st.status_class_id
 JOIN LATERAL (SELECT la.next_action_date,la.remarks FROM lead_activities la JOIN activities a ON a.id=la.activity_id
@@ -162,3 +163,15 @@ SELECT a.id AS attendance_id,a.user_id,a.business_date,a.work_mode_id,wm.code AS
        wm.name AS work_mode_name,a.leave_request_id,a.created_at AS checked_in_at,a.updated_at,
        a.latitude::double precision AS latitude,a.longitude::double precision AS longitude,a.location_name
 FROM attendance a JOIN work_modes wm ON wm.id=a.work_mode_id;
+
+CREATE OR REPLACE VIEW v_referenced_media_keys AS
+SELECT unnest(photo_keys) AS object_key FROM activities
+UNION ALL SELECT unnest(attachment_keys) FROM leave_requests
+UNION ALL SELECT avatar_object_key FROM users WHERE avatar_object_key IS NOT NULL
+UNION ALL SELECT avatar_object_key FROM customers WHERE avatar_object_key IS NOT NULL
+UNION ALL SELECT unnest(media_keys) FROM content_items;
+
+CREATE OR REPLACE VIEW v_delivered_media AS
+SELECT d.user_id,c.id AS content_id,c.media_keys
+FROM content_deliveries d JOIN content_items c ON c.id=d.content_item_id
+WHERE c.is_active AND c.published_at <= now();

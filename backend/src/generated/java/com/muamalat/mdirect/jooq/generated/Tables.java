@@ -33,6 +33,7 @@ import com.muamalat.mdirect.jooq.generated.tables.LeaveTypes;
 import com.muamalat.mdirect.jooq.generated.tables.Logins;
 import com.muamalat.mdirect.jooq.generated.tables.OrganizationUnits;
 import com.muamalat.mdirect.jooq.generated.tables.Positions;
+import com.muamalat.mdirect.jooq.generated.tables.ProductGroups;
 import com.muamalat.mdirect.jooq.generated.tables.Products;
 import com.muamalat.mdirect.jooq.generated.tables.Roles;
 import com.muamalat.mdirect.jooq.generated.tables.Segments;
@@ -45,11 +46,37 @@ import com.muamalat.mdirect.jooq.generated.tables.UserMonitoringScopes;
 import com.muamalat.mdirect.jooq.generated.tables.UserRoles;
 import com.muamalat.mdirect.jooq.generated.tables.UserTargets;
 import com.muamalat.mdirect.jooq.generated.tables.Users;
+import com.muamalat.mdirect.jooq.generated.tables.VActiveOrgUnits;
+import com.muamalat.mdirect.jooq.generated.tables.VActiveUserAssignments;
+import com.muamalat.mdirect.jooq.generated.tables.VActivityEnriched;
+import com.muamalat.mdirect.jooq.generated.tables.VActivityTypeMetadata;
+import com.muamalat.mdirect.jooq.generated.tables.VAttendanceEnriched;
+import com.muamalat.mdirect.jooq.generated.tables.VAuthUserAccounts;
+import com.muamalat.mdirect.jooq.generated.tables.VCalendarAppointments;
+import com.muamalat.mdirect.jooq.generated.tables.VCalendarCoverageYears;
+import com.muamalat.mdirect.jooq.generated.tables.VCalendarHolidays;
+import com.muamalat.mdirect.jooq.generated.tables.VDeliveredMedia;
+import com.muamalat.mdirect.jooq.generated.tables.VLeadActivityDetails;
+import com.muamalat.mdirect.jooq.generated.tables.VLeadCommentDetails;
+import com.muamalat.mdirect.jooq.generated.tables.VLeadEventDetails;
 import com.muamalat.mdirect.jooq.generated.tables.VLeadPipeline;
 import com.muamalat.mdirect.jooq.generated.tables.VLeadsEnriched;
 import com.muamalat.mdirect.jooq.generated.tables.VLeadsReport;
 import com.muamalat.mdirect.jooq.generated.tables.VLeaveRequestsEnriched;
+import com.muamalat.mdirect.jooq.generated.tables.VMasterLookup;
+import com.muamalat.mdirect.jooq.generated.tables.VMetricTargets;
+import com.muamalat.mdirect.jooq.generated.tables.VOrgPositionClosure;
+import com.muamalat.mdirect.jooq.generated.tables.VOrgSupervisorUsers;
+import com.muamalat.mdirect.jooq.generated.tables.VOrgUnitClosure;
+import com.muamalat.mdirect.jooq.generated.tables.VReferencedMediaKeys;
+import com.muamalat.mdirect.jooq.generated.tables.VSelectableStatusMetadata;
+import com.muamalat.mdirect.jooq.generated.tables.VUserActiveLeadCounts;
 import com.muamalat.mdirect.jooq.generated.tables.VUserProfiles;
+import com.muamalat.mdirect.jooq.generated.tables.VUserRoles;
+import com.muamalat.mdirect.jooq.generated.tables.VUserScopedUnits;
+import com.muamalat.mdirect.jooq.generated.tables.VUserTargets;
+import com.muamalat.mdirect.jooq.generated.tables.VUserUnreadCounts;
+import com.muamalat.mdirect.jooq.generated.tables.VUserUplineChain;
 import com.muamalat.mdirect.jooq.generated.tables.VVisitPoints;
 import com.muamalat.mdirect.jooq.generated.tables.WorkModes;
 
@@ -315,6 +342,11 @@ public class Tables {
     public static final Positions POSITIONS = Positions.POSITIONS;
 
     /**
+     * The table <code>public.product_groups</code>.
+     */
+    public static final ProductGroups PRODUCT_GROUPS = ProductGroups.PRODUCT_GROUPS;
+
+    /**
      * The table <code>public.products</code>.
      */
     public static final Products PRODUCTS = Products.PRODUCTS;
@@ -375,6 +407,71 @@ public class Tables {
     public static final Users USERS = Users.USERS;
 
     /**
+     * The table <code>public.v_active_org_units</code>.
+     */
+    public static final VActiveOrgUnits V_ACTIVE_ORG_UNITS = VActiveOrgUnits.V_ACTIVE_ORG_UNITS;
+
+    /**
+     * The table <code>public.v_active_user_assignments</code>.
+     */
+    public static final VActiveUserAssignments V_ACTIVE_USER_ASSIGNMENTS = VActiveUserAssignments.V_ACTIVE_USER_ASSIGNMENTS;
+
+    /**
+     * The table <code>public.v_activity_enriched</code>.
+     */
+    public static final VActivityEnriched V_ACTIVITY_ENRICHED = VActivityEnriched.V_ACTIVITY_ENRICHED;
+
+    /**
+     * The table <code>public.v_activity_type_metadata</code>.
+     */
+    public static final VActivityTypeMetadata V_ACTIVITY_TYPE_METADATA = VActivityTypeMetadata.V_ACTIVITY_TYPE_METADATA;
+
+    /**
+     * The table <code>public.v_attendance_enriched</code>.
+     */
+    public static final VAttendanceEnriched V_ATTENDANCE_ENRICHED = VAttendanceEnriched.V_ATTENDANCE_ENRICHED;
+
+    /**
+     * The table <code>public.v_auth_user_accounts</code>.
+     */
+    public static final VAuthUserAccounts V_AUTH_USER_ACCOUNTS = VAuthUserAccounts.V_AUTH_USER_ACCOUNTS;
+
+    /**
+     * The table <code>public.v_calendar_appointments</code>.
+     */
+    public static final VCalendarAppointments V_CALENDAR_APPOINTMENTS = VCalendarAppointments.V_CALENDAR_APPOINTMENTS;
+
+    /**
+     * The table <code>public.v_calendar_coverage_years</code>.
+     */
+    public static final VCalendarCoverageYears V_CALENDAR_COVERAGE_YEARS = VCalendarCoverageYears.V_CALENDAR_COVERAGE_YEARS;
+
+    /**
+     * The table <code>public.v_calendar_holidays</code>.
+     */
+    public static final VCalendarHolidays V_CALENDAR_HOLIDAYS = VCalendarHolidays.V_CALENDAR_HOLIDAYS;
+
+    /**
+     * The table <code>public.v_delivered_media</code>.
+     */
+    public static final VDeliveredMedia V_DELIVERED_MEDIA = VDeliveredMedia.V_DELIVERED_MEDIA;
+
+    /**
+     * The table <code>public.v_lead_activity_details</code>.
+     */
+    public static final VLeadActivityDetails V_LEAD_ACTIVITY_DETAILS = VLeadActivityDetails.V_LEAD_ACTIVITY_DETAILS;
+
+    /**
+     * The table <code>public.v_lead_comment_details</code>.
+     */
+    public static final VLeadCommentDetails V_LEAD_COMMENT_DETAILS = VLeadCommentDetails.V_LEAD_COMMENT_DETAILS;
+
+    /**
+     * The table <code>public.v_lead_event_details</code>.
+     */
+    public static final VLeadEventDetails V_LEAD_EVENT_DETAILS = VLeadEventDetails.V_LEAD_EVENT_DETAILS;
+
+    /**
      * The table <code>public.v_lead_pipeline</code>.
      */
     public static final VLeadPipeline V_LEAD_PIPELINE = VLeadPipeline.V_LEAD_PIPELINE;
@@ -395,9 +492,74 @@ public class Tables {
     public static final VLeaveRequestsEnriched V_LEAVE_REQUESTS_ENRICHED = VLeaveRequestsEnriched.V_LEAVE_REQUESTS_ENRICHED;
 
     /**
+     * The table <code>public.v_master_lookup</code>.
+     */
+    public static final VMasterLookup V_MASTER_LOOKUP = VMasterLookup.V_MASTER_LOOKUP;
+
+    /**
+     * The table <code>public.v_metric_targets</code>.
+     */
+    public static final VMetricTargets V_METRIC_TARGETS = VMetricTargets.V_METRIC_TARGETS;
+
+    /**
+     * The table <code>public.v_org_position_closure</code>.
+     */
+    public static final VOrgPositionClosure V_ORG_POSITION_CLOSURE = VOrgPositionClosure.V_ORG_POSITION_CLOSURE;
+
+    /**
+     * The table <code>public.v_org_supervisor_users</code>.
+     */
+    public static final VOrgSupervisorUsers V_ORG_SUPERVISOR_USERS = VOrgSupervisorUsers.V_ORG_SUPERVISOR_USERS;
+
+    /**
+     * The table <code>public.v_org_unit_closure</code>.
+     */
+    public static final VOrgUnitClosure V_ORG_UNIT_CLOSURE = VOrgUnitClosure.V_ORG_UNIT_CLOSURE;
+
+    /**
+     * The table <code>public.v_referenced_media_keys</code>.
+     */
+    public static final VReferencedMediaKeys V_REFERENCED_MEDIA_KEYS = VReferencedMediaKeys.V_REFERENCED_MEDIA_KEYS;
+
+    /**
+     * The table <code>public.v_selectable_status_metadata</code>.
+     */
+    public static final VSelectableStatusMetadata V_SELECTABLE_STATUS_METADATA = VSelectableStatusMetadata.V_SELECTABLE_STATUS_METADATA;
+
+    /**
+     * The table <code>public.v_user_active_lead_counts</code>.
+     */
+    public static final VUserActiveLeadCounts V_USER_ACTIVE_LEAD_COUNTS = VUserActiveLeadCounts.V_USER_ACTIVE_LEAD_COUNTS;
+
+    /**
      * The table <code>public.v_user_profiles</code>.
      */
     public static final VUserProfiles V_USER_PROFILES = VUserProfiles.V_USER_PROFILES;
+
+    /**
+     * The table <code>public.v_user_roles</code>.
+     */
+    public static final VUserRoles V_USER_ROLES = VUserRoles.V_USER_ROLES;
+
+    /**
+     * The table <code>public.v_user_scoped_units</code>.
+     */
+    public static final VUserScopedUnits V_USER_SCOPED_UNITS = VUserScopedUnits.V_USER_SCOPED_UNITS;
+
+    /**
+     * The table <code>public.v_user_targets</code>.
+     */
+    public static final VUserTargets V_USER_TARGETS = VUserTargets.V_USER_TARGETS;
+
+    /**
+     * The table <code>public.v_user_unread_counts</code>.
+     */
+    public static final VUserUnreadCounts V_USER_UNREAD_COUNTS = VUserUnreadCounts.V_USER_UNREAD_COUNTS;
+
+    /**
+     * The table <code>public.v_user_upline_chain</code>.
+     */
+    public static final VUserUplineChain V_USER_UPLINE_CHAIN = VUserUplineChain.V_USER_UPLINE_CHAIN;
 
     /**
      * The table <code>public.v_visit_points</code>.

@@ -36,6 +36,7 @@ DECLARE
     v_start date := p_start_date;
     v_end date := p_end_date;
     v_tmp date;
+    v_as_of date;
     v_is_past_archive boolean;
     v_result jsonb;
 BEGIN
@@ -55,18 +56,23 @@ BEGIN
     ELSIF v_preset = 'mtd' THEN
         v_start := date_trunc('month', v_today)::date;
         v_end := v_today;
-    ELSIF v_preset = 'custom' THEN
+    ELSIF v_preset = 'custom' OR p_start_date IS NOT NULL OR p_end_date IS NOT NULL THEN
         IF v_start IS NOT NULL AND v_end IS NOT NULL AND v_start > v_end THEN
             v_tmp := v_start;
             v_start := v_end;
             v_end := v_tmp;
+        END IF;
+        IF v_end IS NULL AND v_start IS NOT NULL THEN
+            v_end := v_start;
         END IF;
     ELSE
         v_start := NULL;
         v_end := NULL;
     END IF;
 
-    v_is_past_archive := v_preset IN ('7d', '30d', 'mtd', 'custom');
+    -- Point-in-time reference date: defaults to v_today for 'all'/'today', or selected p_end_date
+    v_as_of := COALESCE(v_end, v_start, v_today);
+    v_is_past_archive := (v_as_of <> v_today);
 
     WITH
     desc_users AS (
@@ -88,25 +94,88 @@ BEGIN
             l.customer_category,l.customer_category_code,l.leads_type,l.lead_type_code,
             l.source_lead_id,l.source,l.source_code,l.channel_id,l.channel,l.channel_code,
             l.segment,l.segment_code,l.product,l.product_code,l.organization_unit_id AS unit_id,
-            l.unit_code,l.unit_name,l.unit_region,l.amount,l.currency_code,l.status,l.status_class_code,
-            l.status_code,l.status_name,lower(l.outcome_type) AS outcome_type,
-            COALESCE(NULLIF(BTRIM(l.outcome_label),''),CASE lower(l.outcome_type)
-              WHEN 'system' THEN 'Closed By System' WHEN 'won' THEN 'Berhasil Closing' ELSE 'Tidak Lanjut' END) AS outcome_label,
-            l.is_closed_won,l.is_closed_by_system,
-            (l.status_class_code<>'CLOSED' AND l.due_date IS NOT NULL AND l.due_date<v_today) AS is_overdue,
-            CASE WHEN l.status_class_code<>'CLOSED' AND l.due_date IS NOT NULL AND l.due_date<v_today THEN GREATEST(0,v_today-l.due_date)::int ELSE 0 END AS overdue_days,
+            l.unit_code,l.unit_name,l.unit_region,l.amount,l.currency_code,
+            CASE snap.eff_class
+                WHEN 'CLOSED_WON' THEN 'Closed' WHEN 'CLOSED_LOST' THEN 'Closed' WHEN 'CLOSED_BY_SYSTEM' THEN 'Closed'
+                WHEN 'PENDING' THEN 'Pending'
+                ELSE 'Open'
+            END AS status,
+            snap.eff_class AS status_class_code,
+            snap.eff_status_code AS status_code,
+            snap.eff_status_name AS status_name,
+            (snap.eff_class = 'CLOSED_WON') AS is_closed_won,
+            (snap.eff_class = 'CLOSED_BY_SYSTEM') AS is_closed_by_system,
+            (snap.eff_class IN ('OPEN','PENDING') AND l.due_date IS NOT NULL AND l.due_date<v_as_of) AS is_overdue,
+            CASE WHEN snap.eff_class IN ('OPEN','PENDING') AND l.due_date IS NOT NULL AND l.due_date<v_as_of THEN GREATEST(0,v_as_of-l.due_date)::int ELSE 0 END AS overdue_days,
             l.is_priority_customer,l.due_date,l.expired_date,l.closed_at,l.remarks,
             l.assigned_to_user_id AS owner_user_id,l.owner_sales_account AS owner_nik,l.owner_name,
             EXISTS(SELECT 1 FROM v_lead_activity_details la WHERE la.lead_id=l.lead_id
-              AND (la.occurred_at AT TIME ZONE 'Asia/Jakarta')::date=COALESCE(v_end,v_today)) AS actioned_today,
+              AND (la.occurred_at AT TIME ZONE 'Asia/Jakarta')::date=v_as_of) AS actioned_today,
             COALESCE(fn_sanitize_location(l.last_visit_location),CASE WHEN l.last_visit_lat IS NOT NULL AND l.last_visit_lng IS NOT NULL THEN 'Lokasi Visit Terverifikasi' END) AS last_visit_location,
-            l.last_visit_lat,l.last_visit_lng,l.last_activity_summary,l.photo_count,l.comment_count,l.closed_result,l.created_at,
+            l.last_visit_lat,l.last_visit_lng,l.last_activity_summary,l.photo_count,l.comment_count,
+            CASE WHEN snap.eff_class IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN snap.eff_status_name ELSE NULL END AS closed_result,
+            l.created_at,
             (l.created_at AT TIME ZONE 'Asia/Jakarta')::date AS created_key,
-            COALESCE((l.closed_at AT TIME ZONE 'Asia/Jakarta')::date,
-              CASE WHEN EXISTS(SELECT 1 FROM v_lead_activity_details la WHERE la.lead_id=l.lead_id
-                AND (la.occurred_at AT TIME ZONE 'Asia/Jakarta')::date=v_today) THEN v_today ELSE NULL END,
-              l.due_date,(l.created_at AT TIME ZONE 'Asia/Jakarta')::date) AS closed_key
+            snap.eff_closed_date AS closed_date,
+            CASE
+                WHEN snap.eff_class IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM')
+                     AND snap.eff_class = 'CLOSED_BY_SYSTEM'
+                    THEN COALESCE(l.expired_date, snap.eff_closed_date, l.due_date, (l.created_at AT TIME ZONE 'Asia/Jakarta')::date)
+                ELSE COALESCE(snap.eff_closed_date, l.due_date, (l.created_at AT TIME ZONE 'Asia/Jakarta')::date)
+            END AS closed_key
         FROM v_leads_enriched l
+        LEFT JOIN LATERAL (
+            SELECT
+                sc.code AS hist_class,
+                st.code AS hist_status_code,
+                st.name AS hist_status_name,
+                (ev.occurred_at AT TIME ZONE 'Asia/Jakarta')::date AS hist_date
+            FROM (
+                SELECT la.status_id, a.occurred_at, a.created_at, a.id, 1 AS priority
+                FROM lead_activities la
+                JOIN activities a ON a.id = la.activity_id
+                WHERE la.lead_id = l.lead_id
+                UNION ALL
+                SELECT e.new_status_id, e.occurred_at, e.created_at, e.id, 0
+                FROM lead_events e
+                WHERE e.lead_id = l.lead_id AND e.new_status_id IS NOT NULL
+            ) ev
+            JOIN statuses st ON st.id = ev.status_id
+            JOIN status_classes sc ON sc.id = st.status_class_id
+            WHERE v_as_of < v_today
+              AND ev.occurred_at < ((v_as_of + 1)::timestamp AT TIME ZONE 'Asia/Jakarta')
+            ORDER BY ev.occurred_at DESC, ev.created_at DESC, ev.priority DESC, ev.id DESC
+            LIMIT 1
+        ) hist ON TRUE
+        CROSS JOIN LATERAL (
+            SELECT
+                CASE
+                    WHEN v_as_of < v_today THEN COALESCE(hist.hist_class, 'OPEN')
+                    ELSE l.status_class_code
+                END AS eff_class,
+                CASE
+                    WHEN v_as_of < v_today THEN COALESCE(hist.hist_status_code, 'OPEN')
+                    ELSE l.status_code
+                END AS eff_status_code,
+                CASE
+                    WHEN v_as_of < v_today THEN COALESCE(hist.hist_status_name, 'Open')
+                    ELSE l.status_name
+                END AS eff_status_name,
+                CASE
+                    WHEN v_as_of < v_today THEN
+                        CASE
+                            WHEN COALESCE(hist.hist_class, 'OPEN') IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM')
+                                THEN COALESCE(hist.hist_date, (l.closed_at AT TIME ZONE 'Asia/Jakarta')::date)
+                            ELSE NULL
+                        END
+                    ELSE COALESCE(
+                        (l.closed_at AT TIME ZONE 'Asia/Jakarta')::date,
+                        (SELECT MAX((la.occurred_at AT TIME ZONE 'Asia/Jakarta')::date)
+                         FROM v_lead_activity_details la
+                         WHERE la.lead_id = l.lead_id AND la.status_class_code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM'))
+                    )
+                END AS eff_closed_date
+        ) snap
         WHERE ((v_scope='my' AND l.assigned_to_user_id=p_actor)
           OR (v_scope='downline' AND p_member_id IS NOT NULL AND l.assigned_to_user_id=p_member_id
               AND (p_member_id=p_actor OR p_member_id IN (SELECT user_id FROM monitored)))
@@ -123,35 +192,35 @@ BEGIN
         SELECT *
         FROM business_scoped os
         WHERE v_status = 'ALL'
-           OR (v_status = 'ACTIVE' AND os.status_class_code <> 'CLOSED')
-           OR (v_status IN ('OPEN', 'PENDING', 'CLOSED') AND os.status_class_code = v_status)
+           OR (v_status = 'CLOSED' AND os.status_class_code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM'))
+           OR (v_status = 'ACTIVE' AND os.status_class_code IN ('OPEN','PENDING'))
+           OR (v_status IN ('OPEN', 'PENDING', 'CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') AND os.status_class_code = v_status)
     ),
     date_filtered AS (
         SELECT *
         FROM status_filtered sf
-        WHERE (
-            sf.status_class_code = 'CLOSED'
-            AND (
-                (NOT v_is_past_archive AND sf.closed_key = v_today)
-                OR (
-                    v_is_past_archive
-                    AND (v_start IS NULL OR sf.closed_key >= v_start)
-                    AND (v_end IS NULL OR sf.closed_key <= v_end)
-                )
-            )
-        ) OR (
-            sf.status_class_code <> 'CLOSED'
-            AND (
-                (v_start IS NULL AND v_end IS NULL)
-                OR ((v_start IS NULL OR sf.created_key >= v_start) AND (v_end IS NULL OR sf.created_key <= v_end))
-                OR (sf.due_date IS NOT NULL AND (v_start IS NULL OR sf.due_date >= v_start) AND (v_end IS NULL OR sf.due_date <= v_end))
-            )
-        )
+        WHERE sf.created_key <= v_as_of
+          AND (
+              (
+                  sf.status_class_code IN ('OPEN','PENDING')
+                  AND (sf.expired_date IS NULL OR sf.expired_date >= v_as_of)
+              )
+              OR (
+                  sf.status_class_code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM')
+                  AND (
+                      CASE
+                          WHEN sf.is_closed_by_system OR UPPER(COALESCE(sf.status_code, '')) = 'CLOSED_BY_SYSTEM'
+                              THEN COALESCE(sf.expired_date, sf.closed_date) = v_as_of
+                          ELSE sf.closed_date = v_as_of
+                      END
+                  )
+              )
+          )
     ),
     qf_counts AS (
         SELECT
             COUNT(*)::int AS all_cnt,
-            COUNT(*) FILTER (WHERE status_class_code <> 'CLOSED' AND NOT is_overdue AND NOT actioned_today)::int AS follow_up_cnt,
+            COUNT(*) FILTER (WHERE status_class_code IN ('OPEN','PENDING') AND NOT is_overdue AND NOT actioned_today)::int AS follow_up_cnt,
             COUNT(*) FILTER (WHERE is_overdue)::int AS overdue_cnt,
             COUNT(*) FILTER (WHERE is_priority_customer)::int AS priority_cnt
         FROM date_filtered
@@ -159,14 +228,14 @@ BEGIN
     filtered AS (
         SELECT
             df.*,
-            CASE WHEN df.is_overdue THEN 'Closed' ELSE df.status END AS stage,
+            df.status AS stage,
             CASE
                 WHEN df.is_overdue THEN CASE WHEN df.is_priority_customer THEN 0 ELSE 1 END
                 WHEN NOT df.actioned_today THEN CASE WHEN df.is_priority_customer THEN 2 ELSE 3 END
                 ELSE CASE WHEN df.is_priority_customer THEN 4 ELSE 5 END
             END AS priority_score,
             COALESCE(
-                CASE WHEN df.is_overdue OR df.status_class_code = 'CLOSED' THEN COALESCE(df.closed_at, df.created_at) ELSE df.created_at END,
+                CASE WHEN df.is_overdue OR df.status_class_code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN COALESCE(df.closed_at, df.created_at) ELSE df.created_at END,
                 df.created_at
             ) AS sort_ts,
             COALESCE(df.closed_key::text, '0000-00-00') AS closed_date_key,
@@ -182,7 +251,7 @@ BEGIN
         FROM date_filtered df
         WHERE (
             v_qf = 'all'
-            OR (v_qf = 'follow-up' AND df.status_class_code <> 'CLOSED' AND NOT df.is_overdue AND NOT df.actioned_today)
+            OR (v_qf = 'follow-up' AND df.status_class_code IN ('OPEN','PENDING') AND NOT df.is_overdue AND NOT df.actioned_today)
             OR (v_qf = 'overdue' AND df.is_overdue)
             OR (v_qf = 'priority' AND df.is_priority_customer)
         )
@@ -231,8 +300,6 @@ BEGIN
                 'statusClassCode', f.status_class_code,
                 'statusCode', f.status_code,
                 'statusName', f.status_name,
-                'outcomeType', f.outcome_type,
-                'outcomeLabel', f.outcome_label,
                 'isClosedWon', f.is_closed_won
             ) || jsonb_build_object(
                 'dueDate', f.due_date,
@@ -405,13 +472,22 @@ BEGIN
             )
             FROM qf_counts q
         ),
-        'asOfDate', coalesce(v_end,v_today),
+        'asOfDate', v_as_of,
         'summary', jsonb_build_object(
-            'followUpRate', fn_lead_followup_rate((SELECT array_agg(lead_id) FROM business_scoped),coalesce(v_end,v_today)),
+            'followUpRate', fn_lead_followup_rate((SELECT array_agg(lead_id) FROM date_filtered), v_as_of),
             'total', COALESCE((SELECT COUNT(*)::int FROM ranked_cards), 0),
-            'totalAmount', COALESCE((SELECT SUM(amount)::numeric(20,2) FROM ranked_cards), 0),
+            'totalAmount', COALESCE((
+                SELECT SUM(amount) FILTER (WHERE status_class_code IN ('OPEN','PENDING') OR is_closed_won)
+                FROM ranked_cards
+            ), 0)::numeric(20,2),
             'overdueCount', COALESCE((SELECT COUNT(*)::int FROM ranked_cards WHERE is_overdue), 0),
-            'activeOpenPendingCount', COALESCE((SELECT COUNT(*)::int FROM owner_scoped WHERE status_class_code IN ('OPEN', 'PENDING')), 0),
+            'activeOpenPendingCount', COALESCE((
+                SELECT COUNT(*)::int
+                FROM owner_scoped
+                WHERE status_class_code IN ('OPEN', 'PENDING')
+                  AND created_key <= v_as_of
+                  AND (expired_date IS NULL OR expired_date >= v_as_of)
+            ), 0),
             'isPastArchiveDateFilter', v_is_past_archive
         ),
         'availableSources', COALESCE((

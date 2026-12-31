@@ -142,9 +142,9 @@ public class VVisitPoints extends TableImpl<Record> {
     public final TableField<Record, String> STATUS_NAME = createField(DSL.name("status_name"), SQLDataType.VARCHAR(200), this, "");
 
     /**
-     * The column <code>public.v_visit_points.outcome_type</code>.
+     * The column <code>public.v_visit_points.status_class_code</code>.
      */
-    public final TableField<Record, String> OUTCOME_TYPE = createField(DSL.name("outcome_type"), SQLDataType.VARCHAR(16), this, "");
+    public final TableField<Record, String> STATUS_CLASS_CODE = createField(DSL.name("status_class_code"), SQLDataType.VARCHAR(80), this, "");
 
     /**
      * The column <code>public.v_visit_points.closed_result</code>.
@@ -227,15 +227,15 @@ public class VVisitPoints extends TableImpl<Record> {
           ou.region AS branch_region,
           bm.bm_name,
           p.name AS product,
-              CASE lsc.code
-                  WHEN 'CLOSED'::text THEN 'Closed'::text
+              CASE
+                  WHEN ((lsc.code)::text = ANY ((ARRAY['CLOSED_WON'::character varying, 'CLOSED_LOST'::character varying, 'CLOSED_BY_SYSTEM'::character varying])::text[])) THEN 'Closed'::text
                   ELSE 'Pending'::text
               END AS status,
           lst.code AS status_code,
           lst.name AS status_name,
-          lst.outcome_type,
+          lsc.code AS status_class_code,
               CASE
-                  WHEN ((lsc.code)::text = 'CLOSED'::text) THEN lst.name
+                  WHEN ((lsc.code)::text = ANY ((ARRAY['CLOSED_WON'::character varying, 'CLOSED_LOST'::character varying, 'CLOSED_BY_SYSTEM'::character varying])::text[])) THEN lst.name
                   ELSE NULL::character varying
               END AS closed_result,
           l.amount,
@@ -269,7 +269,7 @@ public class VVisitPoints extends TableImpl<Record> {
                 WHERE ((bm_pos.organization_unit_id = ou.id) AND (bm_pos.is_active = true) AND (bm_r.is_branch_manager = true))
                 ORDER BY bm_ua.is_primary DESC, bm_ua.valid_from DESC
                LIMIT 1) bm ON (true))
-        WHERE ((a.latitude IS NOT NULL) AND (a.longitude IS NOT NULL) AND (at.requires_geotag = true) AND ((lsc.code)::text = ANY ((ARRAY['PENDING'::character varying, 'CLOSED'::character varying])::text[])));
+        WHERE ((a.latitude IS NOT NULL) AND (a.longitude IS NOT NULL) AND (at.requires_geotag = true) AND ((lsc.code)::text <> 'OPEN'::text));
         """), where);
     }
 

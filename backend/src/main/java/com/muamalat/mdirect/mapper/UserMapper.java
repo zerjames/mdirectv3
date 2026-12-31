@@ -3,10 +3,17 @@ package com.muamalat.mdirect.mapper;
 import com.muamalat.mdirect.dto.response.common.WorkScheduleResponse;
 import com.muamalat.mdirect.dto.response.user.*;
 import com.muamalat.mdirect.model.user.UserProfile;
+import com.muamalat.mdirect.service.storage.StorageService;
 import org.springframework.stereotype.Component;
 
 @Component
 public class UserMapper {
+  private final StorageService storage;
+
+  public UserMapper(StorageService storage) {
+    this.storage = storage;
+  }
+
   public UserResponse response(UserProfile p) {
     var u = p.account();
     var a = p.primary();
@@ -17,6 +24,7 @@ public class UserMapper {
         sales,
         sales,
         u.fullName(),
+        storage.url(u.avatarObjectKey()),
         a == null ? "Staff" : a.positionName(),
         a == null ? null : a.positionCode(),
         a == null ? null : a.positionId(),

@@ -58,6 +58,7 @@ RETURNS jsonb LANGUAGE sql STABLE AS $$
     FROM v_leave_requests_enriched WHERE applicant_user_id=p_actor AND start_date<=p_end AND end_date>=p_start
       AND status_code IN ('APPROVED','PENDING')),'[]'::jsonb),
   'appointments',coalesce((SELECT jsonb_agg(jsonb_build_object('leadId',lead_id,'customerId',customer_id,'clientName',client_name,
+    'customerAvatarObjectKey',customer_avatar_object_key,
     'referenceNo',reference_no,'product',product,'date',next_action_date,'remarks',remarks,'completed',completed)
     ORDER BY next_action_date,client_name,lead_id)
     FROM v_calendar_appointments WHERE assigned_to_user_id=p_actor AND next_action_date BETWEEN p_start AND p_end

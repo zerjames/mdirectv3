@@ -170,7 +170,7 @@ public class Leads extends TableImpl<Record> {
     /**
      * The column <code>public.leads.source_lead_id</code>.
      */
-    public final TableField<Record, UUID> SOURCE_LEAD_ID = createField(DSL.name("source_lead_id"), SQLDataType.UUID, this, "");
+    public final TableField<Record, UUID> SOURCE_LEAD_ID = createField(DSL.name("source_lead_id"), SQLDataType.UUID.nullable(false), this, "");
 
     private Leads(Name alias, Table<Record> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);

@@ -20,7 +20,7 @@ SELECT lead_id::text AS "leadId", customer_id::text AS "customerId",
        customer_category AS "customerCategory", customer_category_code AS "customerCategoryCode",
        leads_type AS "leadsType", lead_type_code AS "leadTypeCode", source, source_code AS "sourceCode",
        source_lead_id::text AS "sourceLeadId", channel_id::text AS "channelId", channel, channel_code AS "channelCode",
-       lower(outcome_type) AS "outcomeType", outcome_label AS "outcomeLabel", segment, segment_code AS "segmentCode",
+       segment, segment_code AS "segmentCode",
        product, product_code AS "productCode", organization_unit_id::text AS "unitId", unit_code AS "unitCode",
        unit_name AS "unitName", unit_region AS "unitRegion", amount, currency_code AS "currencyCode", status,
        status_class_code AS "statusClassCode", status_code AS "statusCode", status_name AS "statusName",
@@ -58,7 +58,8 @@ FROM v_leads_enriched
     }
     if (status != null && !status.isBlank() && !status.equalsIgnoreCase("ALL")) {
       String code = status.toUpperCase(Locale.ROOT);
-      if (code.equals("ACTIVE")) query.append(" AND l.status_class_code<>'CLOSED'");
+      if (code.equals("CLOSED")) query.append(" AND l.status_class_code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM')");
+      else if (code.equals("ACTIVE")) query.append(" AND l.status_class_code IN ('OPEN','PENDING')");
       else {
         query.append(" AND l.status_class_code=:status");
         params.addValue("status", code);
@@ -132,7 +133,7 @@ FROM v_leads_enriched
         .addValue("today",today,Types.DATE).addValue("offset",page*size).addValue("limit",size+1);
     String idFilter="";
     if(ids!=null && !ids.isEmpty()) { params.addValue("ids",ids); idFilter=" AND l.lead_id IN (:ids)"; }
-    String sql="WITH eligible AS ("+BASE_SQL+" l WHERE l.assigned_to_user_id=:actor AND l.status_class_code<>'CLOSED' AND (l.due_date IS NULL OR l.due_date>=:today) AND (l.expired_date IS NULL OR l.expired_date>=:today) AND (CAST(:customer AS uuid) IS NULL OR l.customer_id=:customer)"+idFilter+")"
+    String sql="WITH eligible AS ("+BASE_SQL+" l WHERE l.assigned_to_user_id=:actor AND l.status_class_code IN ('OPEN','PENDING') AND (l.due_date IS NULL OR l.due_date>=:today) AND (l.expired_date IS NULL OR l.expired_date>=:today) AND (CAST(:customer AS uuid) IS NULL OR l.customer_id=:customer)"+idFilter+")"
         + " , matched AS (SELECT \"customerId\",min(\"clientName\") AS name FROM eligible WHERE (\"clientName\" || ' ' || \"referenceNo\" || ' ' || product || ' ' || segment) ILIKE '%' || :query || '%' GROUP BY \"customerId\" ORDER BY name,\"customerId\" OFFSET :offset LIMIT :limit)"
         + " SELECT e.* FROM eligible e JOIN matched m ON m.\"customerId\"=e.\"customerId\" ORDER BY m.name,e.\"customerId\",e.\"actionedToday\",e.\"dueDate\",e.\"leadId\"";
     return jdbc.query(sql,params,LeadRows::lead);

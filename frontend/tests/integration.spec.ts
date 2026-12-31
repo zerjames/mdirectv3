@@ -44,7 +44,7 @@ test('create lead sends master IDs and refreshes the list', async ({ page }) => 
   await page.getByPlaceholder('Nama lengkap nasabah atau institusi').fill('Nasabah Baru Integrasi');
   const selects = page.locator('form select');
   await selects.nth(0).selectOption(master.segmentItems.find((x: any) => x.code === 'LEADS_HO').id);
-  await selects.nth(1).selectOption(master.productItems.find((x: any) => x.code === 'TAB_HIJRAH').id);
+  await selects.nth(1).selectOption(master.productItems.find((x: any) => x.code === 'F001').id);
   await page.locator('input[type=number]').fill('2500000');
   const saved = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/v1/leads'));
   await page.getByRole('button', { name: 'Simpan Own Lead', exact: true }).click();

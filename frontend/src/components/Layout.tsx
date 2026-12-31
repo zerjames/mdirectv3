@@ -1,3 +1,4 @@
+import { AvatarPhoto } from './AvatarPhoto';
 import React, { useState } from 'react';
 import {
   LayoutGrid,
@@ -60,12 +61,6 @@ export function Layout({
 }: LayoutProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const isSpv = Boolean(user.canMonitorTeam || user.role === 'SPV' || user.role === 'HQ');
-  const initials = (user.name || 'MU')
-    .split(' ')
-    .slice(0, 2)
-    .map((s) => s[0])
-    .join('')
-    .toUpperCase();
 
   const attLabel = user.attendanceToday || 'Belum Check-In';
   const isLeaveAtt = attLabel.toLowerCase() === 'leave' || attLabel.toLowerCase() === 'cuti';
@@ -140,9 +135,7 @@ export function Layout({
           }`}
         >
           <div className="flex items-center gap-2.5">
-            <div className="w-[34px] h-[34px] lg:w-[30px] lg:h-[30px] rounded-lg bg-[#5B2C91] border border-white/15 flex items-center justify-center text-[12px] font-bold shrink-0">
-              {initials}
-            </div>
+            <AvatarPhoto name={user.name} src={user.avatarUrl} className="h-[34px] w-[34px] text-[12px] lg:h-[30px] lg:w-[30px]" />
             <div className="min-w-0">
               <div className="text-[12px] font-semibold text-white truncate">{user.name}</div>
               <div className="text-[11px] text-[#C4B5DE] truncate">{user.position}</div>

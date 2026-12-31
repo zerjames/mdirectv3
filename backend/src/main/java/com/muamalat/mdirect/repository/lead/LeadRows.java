@@ -54,7 +54,7 @@ final class LeadRows {
         instant(r, "createdAt"),
         r.getBoolean("isOverdue"),
         r.getBoolean("isClosedBySystem"), r.getString("source"), r.getString("sourceCode"),
-        uuid(r,"channelId"), r.getString("channel"), r.getString("channelCode"), uuid(r,"sourceLeadId"), r.getString("outcomeType"), r.getString("outcomeLabel"),r.getString("customerAvatarObjectKey"));
+        uuid(r,"channelId"), r.getString("channel"), r.getString("channelCode"), uuid(r,"sourceLeadId"), r.getString("customerAvatarObjectKey"));
   }
 
   static ActivityView activity(ResultSet r, int index) throws SQLException {

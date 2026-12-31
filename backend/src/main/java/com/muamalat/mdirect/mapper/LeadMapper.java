@@ -62,7 +62,7 @@ public class LeadMapper {
         v.closedResult(),
         v.createdAt(),
         v.isOverdue(),
-        v.isClosedBySystem(), v.channelId(), v.channel(), v.channelCode(), v.sourceLeadId(), v.outcomeType(), v.outcomeLabel(),storage.url(v.customerAvatarObjectKey()));
+        v.isClosedBySystem(), v.channelId(), v.channel(), v.channelCode(), v.sourceLeadId(), storage.url(v.customerAvatarObjectKey()));
   }
 
   public com.fasterxml.jackson.databind.JsonNode customerPhotos(com.fasterxml.jackson.databind.JsonNode node) {

@@ -119,16 +119,10 @@ SELECT
     ou.region AS unit_region,
     l.amount,
     l.currency_code,
-    CASE sc.code
-        WHEN 'CLOSED' THEN 'Closed'
-        WHEN 'PENDING' THEN 'Pending'
-        ELSE 'Open'
-    END AS status,
+    sc.name::text AS status,
     sc.code AS status_class_code,
     st.code AS status_code,
     st.name AS status_name,
-    st.outcome_type,
-    st.outcome_label,
     l.due_date,
     l.expired_date,
     l.closed_at,
@@ -148,18 +142,17 @@ SELECT
     vis.longitude::double precision AS last_visit_lng,
     COALESCE(
         last_act.summary,
-        CASE WHEN sc.code = 'CLOSED' THEN 'Closed — ' || st.name ELSE 'System — Lead Dibuat' END
+        CASE WHEN sc.code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN 'Closed — ' || st.name ELSE 'System — Lead Dibuat' END
     ) AS last_activity_summary,
     COALESCE(act_stats.photo_count, 0)::integer AS photo_count,
     COALESCE(cmt_stats.comment_count, 0)::integer AS comment_count,
-    CASE WHEN sc.code = 'CLOSED' THEN st.name ELSE NULL END AS closed_result,
+    CASE WHEN sc.code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN st.name ELSE NULL END AS closed_result,
     l.created_at,
     l.updated_at,
-    (sc.code <> 'CLOSED' AND l.due_date IS NOT NULL AND l.due_date < (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Jakarta')::date) AS is_overdue,
-    (sc.code = 'CLOSED' AND st.outcome_type = 'SYSTEM') AS is_closed_by_system,
-    (sc.code = 'CLOSED' AND st.outcome_type = 'WON') AS is_closed_won,
+    (sc.code IN ('OPEN','PENDING') AND l.due_date IS NOT NULL AND l.due_date < (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Jakarta')::date) AS is_overdue,
+    (sc.code = 'CLOSED_BY_SYSTEM') AS is_closed_by_system,
+    (sc.code = 'CLOSED_WON') AS is_closed_won,
     l.channel_id, ch.name AS channel, ch.code AS channel_code, l.source_lead_id, src.name AS source, src.code AS source_code,
-    fn_closed_result_class(sc.code,st.outcome_type) AS closed_result_class,
     c.avatar_object_key AS customer_avatar_object_key,
     l.created_by
 FROM leads l
@@ -214,13 +207,11 @@ SELECT
     at.code AS type_code,
     at.name AS title,
     st.name AS detail,
-    CASE sc.code
-        WHEN 'CLOSED' THEN 'Closed'
-        WHEN 'PENDING' THEN 'Pending'
+    CASE WHEN sc.code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN 'Closed'
+        WHEN sc.code='PENDING' THEN 'Pending'
         ELSE 'Open'
     END AS status_after,
     sc.code AS status_class_code,
-    st.outcome_type,
     u.sales_account AS actor_sales_account,
     u.full_name AS actor_name,
     COALESCE(la.remarks, a.description) AS remarks,
@@ -251,13 +242,11 @@ SELECT
             THEN COALESCE(prev_u.full_name, '') || ' -> ' || COALESCE(new_u.full_name, '')
         ELSE st.name
     END AS detail,
-    CASE sc.code
-        WHEN 'CLOSED' THEN 'Closed'
-        WHEN 'PENDING' THEN 'Pending'
+    CASE WHEN sc.code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN 'Closed'
+        WHEN sc.code='PENDING' THEN 'Pending'
         ELSE 'Open'
     END AS status_after,
     sc.code AS status_class_code,
-    COALESCE(st.outcome_type, 'NEUTRAL') AS outcome_type,
     u.sales_account AS actor_sales_account,
     COALESCE(u.full_name, 'System') AS actor_name,
     e.remarks,
@@ -296,14 +285,13 @@ SELECT
     ou.region AS branch_region,
     bm.bm_name,
     p.name AS product,
-    CASE lsc.code
-        WHEN 'CLOSED' THEN 'Closed'
+    CASE WHEN lsc.code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN 'Closed'
         ELSE 'Pending'
     END AS status,
     lst.code AS status_code,
     lst.name AS status_name,
-    lst.outcome_type,
-    CASE WHEN lsc.code = 'CLOSED' THEN lst.name ELSE NULL END AS closed_result,
+    lsc.code AS status_class_code,
+    CASE WHEN lsc.code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN lst.name ELSE NULL END AS closed_result,
     l.amount,
     at.code AS activity_type_code,
     at.name AS activity_type,
@@ -345,7 +333,7 @@ LEFT JOIN LATERAL (
 WHERE a.latitude IS NOT NULL
   AND a.longitude IS NOT NULL
   AND at.requires_geotag = TRUE
-  AND lsc.code IN ('PENDING', 'CLOSED');
+  AND lsc.code <> 'OPEN';
 
 -- 2.5 v_leave_requests_enriched
 CREATE OR REPLACE VIEW v_leave_requests_enriched AS
@@ -392,8 +380,7 @@ SELECT
     l.lead_type_id,
     lt.code AS lead_type_code,
     sc.code AS status_class_code,
-    st.outcome_type,
-    (sc.code <> 'CLOSED' OR (sc.code = 'CLOSED' AND st.outcome_type = 'WON')) AS is_pipeline_amount,
+    (sc.code IN ('OPEN','PENDING') OR (sc.code = 'CLOSED_WON')) AS is_pipeline_amount,
     l.created_at,
     (COALESCE(l.closed_at, l.updated_at, l.created_at) AT TIME ZONE 'Asia/Jakarta')::date AS effective_close_date,
     COALESCE(
@@ -406,21 +393,17 @@ SELECT
     c.name AS client_name,
     lt.name AS leads_type,
     COALESCE(last_act.activity_name, 'System') AS activity,
-    CASE WHEN sc.code = 'CLOSED' THEN st.name ELSE COALESCE(last_act.result_name, st.name) END AS result,
+    CASE WHEN sc.code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN st.name ELSE COALESCE(last_act.result_name, st.name) END AS result,
     (l.created_at AT TIME ZONE 'Asia/Jakarta')::date AS created_date,
     l.expired_date,
     CASE
-        WHEN sc.code = 'CLOSED' THEN (COALESCE(l.closed_at, l.updated_at) AT TIME ZONE 'Asia/Jakarta')::date
+        WHEN sc.code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM') THEN (COALESCE(l.closed_at, l.updated_at) AT TIME ZONE 'Asia/Jakarta')::date
         ELSE NULL
     END AS close_date,
     p.name AS product,
     seg.name AS product_category,
     COALESCE(l.amount, 0) AS amount,
-    CASE sc.code
-        WHEN 'CLOSED' THEN 'Closed'
-        WHEN 'PENDING' THEN 'Pending'
-        ELSE 'Open'
-    END AS status,
+    sc.name::text AS status,
     GREATEST(
         0,
         ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Jakarta')::date - (l.created_at AT TIME ZONE 'Asia/Jakarta')::date)
@@ -463,3 +446,10 @@ LEFT JOIN LATERAL (
     LIMIT 1
 ) last_act ON TRUE;
 
+
+CREATE OR REPLACE VIEW v_metric_targets AS
+SELECT DISTINCT ON (ut.user_id, t.metric_key)
+       ut.user_id, t.metric_key, t.id AS target_id, t.name, t.unit, t.target_value
+FROM user_targets ut JOIN targets t ON t.id=ut.target_id
+WHERE t.is_active AND t.target_value IS NOT NULL AND t.metric_key IS NOT NULL
+ORDER BY ut.user_id, t.metric_key, t.is_master, t.updated_at DESC, t.id;

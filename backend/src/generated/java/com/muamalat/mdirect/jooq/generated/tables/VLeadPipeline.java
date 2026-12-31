@@ -91,11 +91,6 @@ public class VLeadPipeline extends TableImpl<Record> {
     public final TableField<Record, String> STATUS_CLASS_CODE = createField(DSL.name("status_class_code"), SQLDataType.VARCHAR(80), this, "");
 
     /**
-     * The column <code>public.v_lead_pipeline.outcome_type</code>.
-     */
-    public final TableField<Record, String> OUTCOME_TYPE = createField(DSL.name("outcome_type"), SQLDataType.VARCHAR, this, "");
-
-    /**
      * The column <code>public.v_lead_pipeline.actor_sales_account</code>.
      */
     public final TableField<Record, String> ACTOR_SALES_ACCOUNT = createField(DSL.name("actor_sales_account"), SQLDataType.VARCHAR(100), this, "");
@@ -167,13 +162,12 @@ public class VLeadPipeline extends TableImpl<Record> {
             at.code AS type_code,
             at.name AS title,
             st.name AS detail,
-                CASE sc.code
-                    WHEN 'CLOSED'::text THEN 'Closed'::text
-                    WHEN 'PENDING'::text THEN 'Pending'::text
+                CASE
+                    WHEN ((sc.code)::text = ANY ((ARRAY['CLOSED_WON'::character varying, 'CLOSED_LOST'::character varying, 'CLOSED_BY_SYSTEM'::character varying])::text[])) THEN 'Closed'::text
+                    WHEN ((sc.code)::text = 'PENDING'::text) THEN 'Pending'::text
                     ELSE 'Open'::text
                 END AS status_after,
             sc.code AS status_class_code,
-            st.outcome_type,
             u.sales_account AS actor_sales_account,
             u.full_name AS actor_name,
             COALESCE(la.remarks, a.description) AS remarks,
@@ -202,13 +196,12 @@ public class VLeadPipeline extends TableImpl<Record> {
                     WHEN ((e.previous_owner_id IS NOT NULL) AND (e.new_owner_id IS NOT NULL)) THEN ((((COALESCE(prev_u.full_name, ''::character varying))::text || ' -> '::text) || (COALESCE(new_u.full_name, ''::character varying))::text))::character varying
                     ELSE st.name
                 END AS detail,
-                CASE sc.code
-                    WHEN 'CLOSED'::text THEN 'Closed'::text
-                    WHEN 'PENDING'::text THEN 'Pending'::text
+                CASE
+                    WHEN ((sc.code)::text = ANY ((ARRAY['CLOSED_WON'::character varying, 'CLOSED_LOST'::character varying, 'CLOSED_BY_SYSTEM'::character varying])::text[])) THEN 'Closed'::text
+                    WHEN ((sc.code)::text = 'PENDING'::text) THEN 'Pending'::text
                     ELSE 'Open'::text
                 END AS status_after,
             sc.code AS status_class_code,
-            COALESCE(st.outcome_type, 'NEUTRAL'::character varying) AS outcome_type,
             u.sales_account AS actor_sales_account,
             COALESCE(u.full_name, 'System'::character varying) AS actor_name,
             e.remarks,

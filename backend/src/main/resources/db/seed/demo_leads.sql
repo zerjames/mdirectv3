@@ -7,7 +7,7 @@ DECLARE
  actor uuid; v_customer_id uuid; category_key text; customer_name text; ref text;
  names text[] := ARRAY['Ahmad Pratama','Siti Rahmawati','Budi Santoso','Dewi Lestari',
                       'Rizky Maulana','Nur Aisyah','Fajar Hidayat','Putri Maharani'];
- products text[] := ARRAY['DEP_HIJRAH','FIN_INVESTASI','FIN_MODAL_KERJA'];
+ products text[] := ARRAY['F006','L004','L001'];
  today date := (now() AT TIME ZONE 'Asia/Jakarta')::date;
  created_time timestamptz; activity_time timestamptz; system_time timestamptz;
  next_date date; v_lead_id uuid; v_channel_id uuid; v_source_id uuid; open_status uuid; system_status uuid;

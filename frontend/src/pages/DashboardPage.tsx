@@ -379,6 +379,10 @@ export function DashboardPage({
   const customerGroups = summaryData?.priorityCustomers ?? [];
   const priorityFilterCounts = summaryData?.priorityFilterCounts ?? { all: 0, priority: 0, due: 0 };
 
+  const targetFor = (key: string) => summaryData?.targets?.find(t => t.metricKey === key)?.targetValue;
+  const closingTarget = targetFor('closing');
+  const overdueTarget = targetFor('overdue');
+  const leadsTarget = targetFor('leads');
   const activityKpis = {
     totalCalls: summaryData?.totalCalls ?? 0,
     totalVisits: summaryData?.totalVisits ?? 0,
@@ -386,12 +390,12 @@ export function DashboardPage({
     activeRmCount: summaryData?.activeRmCount ?? 1,
     avgCallPerDay: summaryData?.avgCallPerDay ?? 0,
     avgVisitPerDay: summaryData?.avgVisitPerDay ?? 0,
-    callTarget: summaryData?.callTargetPerDay ?? 10,
-    visitTarget: summaryData?.visitTargetPerDay ?? 2,
+    callTarget: targetFor('call'),
+    visitTarget: targetFor('visit'),
   };
 
-  const chartCallTarget = summaryData?.chartCallTarget ?? (isSpv ? activityKpis.callTarget * activityKpis.activeRmCount : activityKpis.callTarget);
-  const chartVisitTarget = summaryData?.chartVisitTarget ?? (isSpv ? activityKpis.visitTarget * activityKpis.activeRmCount : activityKpis.visitTarget);
+  const chartCallTarget = summaryData?.chartCallTarget ?? 0;
+  const chartVisitTarget = summaryData?.chartVisitTarget ?? 0;
 
   const displayedTrend = useMemo(() => {
     const raw = (summaryData?.activityTrend || []).map((item) => {
@@ -642,6 +646,26 @@ export function DashboardPage({
               )}
             </div>
 
+            {summaryData?.workingDayStats && (
+              <div className="inline-flex items-center gap-1.5 text-[11px] text-[#4B5563]">
+                <span>Hari efektif{isSpv ? ' tim' : ''}</span>
+                <strong className="rounded-md bg-[#FAF8FD] px-2 py-1 tabular-nums text-[#5B2C91]">
+                  {summaryData.workingDayStats.dataComplete ? summaryData.workingDayStats.effectiveDays : '!'}
+                </strong>
+                <details className="relative">
+                  <summary aria-label="Rumus hari efektif" className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md hover:bg-gray-100">
+                    <Info className="h-4 w-4" />
+                  </summary>
+                  <div className="absolute right-0 top-full z-40 mt-1 w-60 max-w-[75vw] rounded-lg border bg-white p-3 leading-relaxed shadow-lg">
+                    {compactRangeLabel}. Rata-rata = aktivitas unik / hari efektif.
+                    Senin–Jumat dikurangi libur nasional, cuti bersama, dan cuti disetujui. Tanggal bertumpuk dihitung sekali.
+                    {isSpv && ' Pembagi adalah total hari efektif seluruh RM.'}
+                    {!summaryData.workingDayStats.dataComplete && <p>Data libur {summaryData.workingDayStats.missingYears.join(', ')} belum lengkap.</p>}
+                  </div>
+                </details>
+              </div>
+            )}
+
             <span
               title={`Jam kerja ${workSchedule.startTime}–${cutoffTime} ${timezoneLabel}`}
               className="inline-flex items-center gap-1 text-[11px] sm:text-[12px] text-[#4B5563] tabular-nums whitespace-nowrap lg:px-1 shrink-0"
@@ -757,11 +781,6 @@ export function DashboardPage({
       </div>
 
       <DashboardLeadRates summary={summaryData} loading={loading || rangeLoading} />
-      {summaryData?.workingDayStats && <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5">
-        <div className="flex min-w-0 items-center gap-3"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#FAF8FD] text-[12px] font-bold tabular-nums text-[#5B2C91]">{summaryData.workingDayStats.dataComplete ? summaryData.workingDayStats.effectiveDays : '!'}</div><div className="min-w-0"><div className="text-[11.5px] font-semibold text-[#374151]">Hari efektif{isSpv ? ' seluruh RM' : ''}</div><div className="truncate text-[10.5px] text-[#9CA3AF]">{summaryData.workingDayStats.dataComplete ? compactRangeLabel : `Data libur ${summaryData.workingDayStats.missingYears.join(', ')} belum lengkap`}</div></div></div>
-        <details className="relative shrink-0"><summary className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-2 text-[10.5px] font-medium text-[#6B7280]"><Info className="h-3.5 w-3.5" /><span>Rumus</span></summary><div className="absolute right-0 top-full z-40 mt-1 w-64 rounded-lg border border-[#E5E7EB] bg-white p-3 text-[11px] leading-relaxed text-[#374151] shadow-lg">Average = aktivitas unik / hari efektif. Senin?Jumat dikurangi libur nasional, cuti bersama, dan cuti disetujui. Tanggal bertumpuk dihitung sekali. {isSpv ? 'Pembagi adalah total hari efektif seluruh RM.' : ''} Data libur yang belum lengkap ditandai di sini.</div></details>
-      </div>}
-
       {/* 2. EMPAT KARTU ANGKA PENDEK */}
       <div
         ref={kpiTooltipRef}
@@ -797,7 +816,7 @@ export function DashboardPage({
               {isSpv ? 'Call / RM / hari' : 'Call / hari'}
             </span>
             <span className="text-[11px] text-[#9CA3AF] tabular-nums shrink-0 whitespace-nowrap">
-              Target {activityKpis.callTarget}
+              {activityKpis.callTarget != null && <>Target {formatDecimalID(activityKpis.callTarget)}</>}
             </span>
           </div>
           <div className="flex items-center justify-between gap-2 mt-1.5">
@@ -805,7 +824,7 @@ export function DashboardPage({
               className={`text-[20px] lg:text-[22px] font-bold leading-none tabular-nums lg:truncate ${
                 loading || rangeLoading
                   ? 'text-[#111827]'
-                  : activityKpis.avgCallPerDay < activityKpis.callTarget
+                  : activityKpis.callTarget == null ? 'text-gray-900' : activityKpis.avgCallPerDay < activityKpis.callTarget
                   ? 'text-[#DC2626]'
                   : 'text-[#059669]'
               }`}
@@ -815,7 +834,7 @@ export function DashboardPage({
             <div className="hidden lg:block relative shrink-0">
               <button
                 type="button"
-                aria-label="Rincian Call"
+                aria-label="Rumus Call"
                 aria-expanded={openKpiTooltip === 'call'}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -824,7 +843,7 @@ export function DashboardPage({
                 className="h-[24px] px-1.5 rounded-md border border-[#E5E7EB] bg-[#F9FAFB] hover:bg-[#F3F4F6] text-[10.5px] font-medium text-[#6B7280] inline-flex items-center gap-1 transition-colors"
               >
                 <Info className="w-3 h-3 shrink-0" />
-                <span>Info</span>
+
               </button>
             </div>
           </div>
@@ -873,7 +892,7 @@ export function DashboardPage({
               {isSpv ? 'Visit / RM / hari' : 'Visit / hari'}
             </span>
             <span className="text-[11px] text-[#9CA3AF] tabular-nums shrink-0 whitespace-nowrap">
-              Target {activityKpis.visitTarget}
+              {activityKpis.visitTarget != null && <>Target {formatDecimalID(activityKpis.visitTarget)}</>}
             </span>
           </div>
           <div className="flex items-center justify-between gap-2 mt-1.5">
@@ -881,7 +900,7 @@ export function DashboardPage({
               className={`text-[20px] lg:text-[22px] font-bold leading-none tabular-nums lg:truncate ${
                 loading || rangeLoading
                   ? 'text-[#111827]'
-                  : activityKpis.avgVisitPerDay < activityKpis.visitTarget
+                  : activityKpis.visitTarget == null ? 'text-gray-900' : activityKpis.avgVisitPerDay < activityKpis.visitTarget
                   ? 'text-[#DC2626]'
                   : 'text-[#059669]'
               }`}
@@ -891,7 +910,7 @@ export function DashboardPage({
             <div className="hidden lg:block relative shrink-0">
               <button
                 type="button"
-                aria-label="Rincian Visit"
+                aria-label="Rumus Visit"
                 aria-expanded={openKpiTooltip === 'visit'}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -900,7 +919,7 @@ export function DashboardPage({
                 className="h-[24px] px-1.5 rounded-md border border-[#E5E7EB] bg-[#F9FAFB] hover:bg-[#F3F4F6] text-[10.5px] font-medium text-[#6B7280] inline-flex items-center gap-1 transition-colors"
               >
                 <Info className="w-3 h-3 shrink-0" />
-                <span>Info</span>
+
               </button>
             </div>
           </div>
@@ -971,7 +990,7 @@ export function DashboardPage({
                   pipelineDonut.overdueCount > 0 ? 'text-[#DC2626]' : 'text-[#9CA3AF]'
                 }`}
               >
-                Aktif
+                {overdueTarget != null && <>Target {overdueTarget}</>}
               </span>
             </div>
             <div className="flex flex-wrap lg:flex-nowrap items-baseline justify-between gap-x-2 gap-y-0.5 mt-1 w-full">
@@ -1002,7 +1021,7 @@ export function DashboardPage({
               {isSpv ? 'Closing Cabang' : 'Closing'}
             </span>
             <span className="text-[11px] text-[#9CA3AF] tabular-nums shrink-0 whitespace-nowrap">
-              {rangeDays} hr
+              {closingTarget != null && <>Target {formatCompactIDR(closingTarget)}/bln</>}
             </span>
           </div>
           <div className="flex flex-wrap lg:flex-nowrap items-baseline justify-between gap-x-2 gap-y-0.5 mt-1">
@@ -1206,7 +1225,7 @@ export function DashboardPage({
                       );
                     })}
 
-                    {showCall && (
+                    {showCall && activityKpis.callTarget != null && (
                       <g pointerEvents="none">
                         <line
                           x1={padLeft}
@@ -1232,7 +1251,7 @@ export function DashboardPage({
                       </g>
                     )}
 
-                    {showVisit && (
+                    {showVisit && activityKpis.visitTarget != null && (
                       <g pointerEvents="none">
                         <line
                           x1={padLeft}
@@ -1385,7 +1404,10 @@ export function DashboardPage({
         {/* Chart 2: Status Pipeline (Donut) */}
         <div className="lg:col-span-4 bg-white border border-[#E5E7EB] rounded-xl p-3.5 flex flex-col justify-between min-w-0">
           <div>
-            <h2 className="text-[14px] font-bold text-[#111827] leading-snug">Status Pipeline</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[14px] font-bold text-[#111827] leading-snug">Status Pipeline</h2>
+              {leadsTarget != null && <span className="text-[11px] text-gray-500">Target {leadsTarget} lead</span>}
+            </div>
             <p className="text-[11.5px] text-[#6B7280] tabular-nums">
               Distribusi status leads · {shortRangeLabel}
             </p>
@@ -1461,7 +1483,7 @@ export function DashboardPage({
                       </span>
                       <span
                         className={`text-[12px] font-semibold shrink-0 whitespace-nowrap tabular-nums ${
-                          seg.key === 'overdue' ? 'text-[#DC2626]' : 'text-[#111827]'
+                          'text-[#111827]'
                         }`}
                       >
                         {seg.count} ({seg.pct}%)
@@ -1636,12 +1658,12 @@ export function DashboardPage({
                     <span className="lg:hidden">
                       {isHqBranchView
                         ? `Kepala Cabang / BM & sebaran status RM · ${mobileRangeLabel}`
-                        : `Target ${activityKpis.callTarget} Call & ${activityKpis.visitTarget} Visit/hr · ${mobileRangeLabel}`}
+                        : `Rata-rata harian per RM · ${mobileRangeLabel}`}
                     </span>
                     <span className="hidden lg:inline">
                       {isHqBranchView
                         ? `Kepala Cabang / BM & sebaran status RM · ${shortRangeLabel}`
-                        : `Target ${activityKpis.callTarget} Call & ${activityKpis.visitTarget} Visit/hr · ${shortRangeLabel}`}
+                        : `Rata-rata harian per RM · ${shortRangeLabel}`}
                     </span>
                   </p>
                 </div>
@@ -1782,11 +1804,11 @@ export function DashboardPage({
                               ) : (
                                 <span className="inline-flex items-center gap-1.5">
                                   <span className={callColors.textClass}>
-                                    Call {formatDecimalID(m.avgCallPerDay)}/{activityKpis.callTarget}
+                                    Call {formatDecimalID(m.avgCallPerDay)}{m.callTarget != null && '/'+m.callTarget}
                                   </span>
                                   <span className="text-[#9CA3AF]">·</span>
                                   <span className={visitColors.textClass}>
-                                    Visit {formatDecimalID(m.avgVisitPerDay)}/{activityKpis.visitTarget}
+                                    Visit {formatDecimalID(m.avgVisitPerDay)}{m.visitTarget != null && '/'+m.visitTarget}
                                   </span>
                                 </span>
                               )}
@@ -1825,11 +1847,11 @@ export function DashboardPage({
                               ) : (
                                 <span className="inline-flex flex-wrap items-center gap-1.5">
                                   <span className={callColors.textClass}>
-                                    Call {formatDecimalID(m.avgCallPerDay)}/{activityKpis.callTarget}
+                                    Call {formatDecimalID(m.avgCallPerDay)}{m.callTarget != null && '/'+m.callTarget}
                                   </span>
                                   <span className="text-[#9CA3AF]">·</span>
                                   <span className={visitColors.textClass}>
-                                    Visit {formatDecimalID(m.avgVisitPerDay)}/{activityKpis.visitTarget}
+                                    Visit {formatDecimalID(m.avgVisitPerDay)}{m.visitTarget != null && '/'+m.visitTarget}
                                   </span>
                                 </span>
                               )}

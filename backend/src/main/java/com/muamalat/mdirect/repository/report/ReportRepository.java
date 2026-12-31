@@ -137,7 +137,7 @@ SELECT COUNT(*) AS total_rows,COALESCE(SUM(l.amount) FILTER (WHERE l.is_pipeline
     }
     if (startDate != null) {
       where.append(
-          " AND (l.status_class_code <> 'CLOSED' OR l.effective_close_date >= :startDate)");
+          " AND (l.status_class_code IN ('OPEN','PENDING') OR l.effective_close_date >= :startDate)");
       params.addValue("startDate", startDate);
     }
     if (leadTypeId != null) {

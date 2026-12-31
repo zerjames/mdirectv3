@@ -23,8 +23,6 @@ DECLARE
     v_tmp date;
     v_range_days int;
     v_working_days int;
-    v_call_target int := 10;
-    v_visit_target int := 2;
     v_status_filter text := UPPER(COALESCE(NULLIF(BTRIM(p_status), ''), 'ALL'));
     v_search text := NULLIF(BTRIM(COALESCE(p_search, '')), '');
     v_result jsonb;
@@ -133,19 +131,19 @@ BEGIN
         SELECT
             l.assigned_to_user_id AS user_id,
             COUNT(*) FILTER (
-                WHERE l.status_class_code <> 'CLOSED'
+                WHERE l.status_class_code IN ('OPEN','PENDING')
                   AND EXISTS (
                       SELECT 1
                       FROM v_lead_activity_details la
                       WHERE la.lead_id = l.lead_id AND (la.occurred_at AT TIME ZONE 'Asia/Jakarta')::date = v_today
                   )
             )::int AS actioned_count,
-            COUNT(*) FILTER (WHERE l.status_class_code <> 'CLOSED')::int AS active_leads,
-            COUNT(*) FILTER (WHERE l.status_class_code = 'CLOSED')::int AS closed_total,
-            COUNT(*) FILTER (WHERE fn_closed_result_class(l.status_class_code,l.outcome_type)='WON')::int AS closed_won,
-            COUNT(*) FILTER (WHERE fn_closed_result_class(l.status_class_code,l.outcome_type)='LOST')::int AS closed_lost,
-            COUNT(*) FILTER (WHERE fn_closed_result_class(l.status_class_code,l.outcome_type)='NEUTRAL')::int AS closed_neutral,
-            COUNT(*) FILTER (WHERE l.status_class_code <> 'CLOSED' AND l.due_date IS NOT NULL AND l.due_date < v_today)::int AS overdue_count
+            COUNT(*) FILTER (WHERE l.status_class_code IN ('OPEN','PENDING'))::int AS active_leads,
+            COUNT(*) FILTER (WHERE l.status_class_code IN ('CLOSED_WON','CLOSED_LOST','CLOSED_BY_SYSTEM'))::int AS closed_total,
+            COUNT(*) FILTER (WHERE l.status_class_code = 'CLOSED_WON')::int AS closed_won,
+            COUNT(*) FILTER (WHERE l.status_class_code = 'CLOSED_LOST')::int AS closed_lost,
+            COUNT(*) FILTER (WHERE l.status_class_code = 'CLOSED_BY_SYSTEM')::int AS closed_by_system,
+            COUNT(*) FILTER (WHERE l.status_class_code IN ('OPEN','PENDING') AND l.due_date IS NOT NULL AND l.due_date < v_today)::int AS overdue_count
         FROM v_leads_enriched l
         WHERE l.assigned_to_user_id IN (SELECT user_id FROM monitored)
           AND (
@@ -154,7 +152,7 @@ BEGIN
           )
           AND (l.created_at AT TIME ZONE 'Asia/Jakarta')::date <= v_end
           AND (
-              l.status_class_code <> 'CLOSED'
+              l.status_class_code IN ('OPEN','PENDING')
               OR COALESCE((l.closed_at AT TIME ZONE 'Asia/Jakarta')::date, (l.created_at AT TIME ZONE 'Asia/Jakarta')::date) >= v_start
           )
         GROUP BY l.assigned_to_user_id
@@ -197,7 +195,7 @@ BEGIN
             (COALESCE(lc.active_leads, 0) + COALESCE(lc.closed_total, 0)) AS total_leads,
             LEAST(COALESCE(lc.closed_won, 0), COALESCE(lc.closed_total, 0)) AS closed_won,
             COALESCE(lc.closed_lost,0) AS closed_lost,
-            COALESCE(lc.closed_neutral,0) AS closed_neutral,
+            COALESCE(lc.closed_by_system,0) AS closed_by_system,
             COALESCE(lc.overdue_count, 0) AS overdue_count,
             COALESCE(ac.total_calls, 0) AS total_calls,
             COALESCE(ac.total_visits, 0) AS total_visits,
@@ -216,6 +214,7 @@ BEGIN
     member_eval AS (
         SELECT
             mb.*,
+            ct.target_value AS call_target, vt.target_value AS visit_target,
             (
                 LOWER(BTRIM(mb.raw_attendance)) IN ('cuti', 'leave')
                 OR mb.has_approved_leave_today
@@ -230,6 +229,8 @@ BEGIN
                 ELSE NULL::double precision
             END AS avg_visit
         FROM member_base mb
+        LEFT JOIN v_metric_targets ct ON ct.user_id=mb.user_id AND ct.metric_key='call'
+        LEFT JOIN v_metric_targets vt ON vt.user_id=mb.user_id AND vt.metric_key='visit'
     ),
     member_classified AS (
         SELECT
@@ -241,6 +242,7 @@ BEGIN
             END AS attendance_today,
             CASE
                 WHEN me.on_leave THEN 'Cuti Resmi'
+                WHEN me.call_target IS NULL AND me.visit_target IS NULL THEN 'Tanpa target'
                 WHEN UPPER(me.raw_attendance) IN ('WFH', 'WFA') THEN 'WFH'
                 WHEN UPPER(me.raw_attendance) = 'WFO' THEN 'WFO'
                 WHEN NULLIF(BTRIM(me.raw_attendance), '') IS NULL OR LOWER(me.raw_attendance) LIKE '%belum%' THEN 'Belum Check-In'
@@ -253,28 +255,31 @@ BEGIN
                 WHEN NULLIF(BTRIM(me.raw_attendance), '') IS NULL OR LOWER(me.raw_attendance) LIKE '%belum%' THEN 'missing'
                 ELSE 'wfo'
             END AS attendance_tone,
-            (NOT me.on_leave AND me.avg_call >= v_call_target) AS call_met,
-            (NOT me.on_leave AND me.avg_visit >= v_visit_target) AS visit_met,
+            (NOT me.on_leave AND me.avg_call >= me.call_target) AS call_met,
+            (NOT me.on_leave AND me.avg_visit >= me.visit_target) AS visit_met,
             CASE
                 WHEN me.on_leave THEN 'CUTI'
-                WHEN me.avg_call >= v_call_target AND me.avg_visit >= v_visit_target THEN 'GREEN'
-                WHEN me.avg_call >= v_call_target OR me.avg_visit >= v_visit_target THEN 'YELLOW'
+                WHEN me.call_target IS NULL AND me.visit_target IS NULL THEN 'NO_TARGET'
+                WHEN coalesce(me.avg_call >= me.call_target,me.call_target IS NULL) AND coalesce(me.avg_visit >= me.visit_target,me.visit_target IS NULL) THEN 'GREEN'
+                WHEN me.avg_call >= me.call_target OR me.avg_visit >= me.visit_target THEN 'YELLOW'
                 ELSE 'RED'
             END AS performance_status,
             CASE
                 WHEN me.on_leave THEN 'Cuti'
-                WHEN me.avg_call >= v_call_target AND me.avg_visit >= v_visit_target THEN 'Hijau'
-                WHEN me.avg_call >= v_call_target OR me.avg_visit >= v_visit_target THEN 'Kuning'
+                WHEN me.call_target IS NULL AND me.visit_target IS NULL THEN 'Tanpa target'
+                WHEN coalesce(me.avg_call >= me.call_target,me.call_target IS NULL) AND coalesce(me.avg_visit >= me.visit_target,me.visit_target IS NULL) THEN 'Hijau'
+                WHEN me.avg_call >= me.call_target OR me.avg_visit >= me.visit_target THEN 'Kuning'
                 ELSE 'Merah'
             END AS status_label,
             CASE
                 WHEN me.on_leave THEN 'Cuti Resmi · Dikecualikan'
-                WHEN me.avg_call >= v_call_target AND me.avg_visit >= v_visit_target THEN 'Target Tercapai'
-                WHEN me.avg_call >= v_call_target THEN 'Visit Kurang'
-                WHEN me.avg_visit >= v_visit_target THEN 'Call Kurang'
+                WHEN me.call_target IS NULL AND me.visit_target IS NULL THEN 'Tanpa target'
+                WHEN coalesce(me.avg_call >= me.call_target,me.call_target IS NULL) AND coalesce(me.avg_visit >= me.visit_target,me.visit_target IS NULL) THEN 'Target Tercapai'
+                WHEN me.avg_call >= me.call_target THEN 'Visit Kurang'
+                WHEN me.avg_visit >= me.visit_target THEN 'Call Kurang'
                 ELSE 'Call & Visit Kurang'
             END AS sublabel,
-            ((me.avg_call / v_call_target::double precision) + (me.avg_visit / v_visit_target::double precision)) AS achievement_score
+            ((me.avg_call / nullif(me.call_target,0)::double precision) + (me.avg_visit / nullif(me.visit_target,0)::double precision)) AS achievement_score
         FROM member_eval me
     ),
     member_ordered AS (
@@ -332,7 +337,7 @@ BEGIN
             COALESCE(rm_agg.total_closed_total, 0) AS total_closed_total,
             COALESCE(rm_agg.total_closed_won, 0) AS total_closed_won,
             COALESCE(rm_agg.total_closed_lost, 0) AS total_closed_lost,
-            COALESCE(rm_agg.total_closed_neutral,0) AS total_closed_neutral
+            COALESCE(rm_agg.total_closed_by_system,0) AS total_closed_by_system
         FROM member_ordered h
         LEFT JOIN LATERAL (
             SELECT
@@ -346,7 +351,7 @@ BEGIN
                 COALESCE(SUM(r.closed_total), 0)::int AS total_closed_total,
                 COALESCE(SUM(r.closed_won), 0)::int AS total_closed_won,
                 COALESCE(SUM(r.closed_lost), 0)::int AS total_closed_lost,
-                COALESCE(SUM(r.closed_neutral),0)::int AS total_closed_neutral
+                COALESCE(SUM(r.closed_by_system),0)::int AS total_closed_by_system
             FROM member_ordered r
             WHERE r.role = 'RM'
               AND (
@@ -485,7 +490,7 @@ BEGIN
                     'activeLeads', rf.active_leads,
                     'closedTotal', rf.closed_total,
                     'closedWon', rf.closed_won,
-                    'closedLost', rf.closed_lost, 'closedNeutral', rf.closed_neutral,
+                    'closedLost', rf.closed_lost, 'closedBySystem', rf.closed_by_system,
                     'activeCount', rf.active_leads,
                     'closedCount', rf.closed_total,
                     'closedWonCount', rf.closed_won,
@@ -495,8 +500,8 @@ BEGIN
                     'rangeDays', v_range_days,
                     'cutiDays', rf.cuti_days,
                     'activeWorkDays', rf.active_work_days,
-                    'avgCallPerDay', rf.avg_call,
-                    'avgVisitPerDay', rf.avg_visit,
+                    'avgCallPerDay', rf.avg_call, 'callTarget', rf.call_target,
+                    'avgVisitPerDay', rf.avg_visit, 'visitTarget', rf.visit_target,
                     'callMet', rf.call_met,
                     'visitMet', rf.visit_met,
                     'onLeave', rf.on_leave,
@@ -524,7 +529,7 @@ BEGIN
                     'totalActiveLeads', hf.total_active_leads,
                     'totalClosedTotal', hf.total_closed_total,
                     'totalClosedWon', hf.total_closed_won,
-                    'totalClosedLost', hf.total_closed_lost, 'totalClosedNeutral', hf.total_closed_neutral
+                    'totalClosedLost', hf.total_closed_lost, 'totalClosedBySystem', hf.total_closed_by_system
                 )
             )
             FROM head_final hf
@@ -545,7 +550,7 @@ BEGIN
                 'totalActiveLeads', ah.total_active_leads,
                 'totalClosedTotal', ah.total_closed_total,
                 'totalClosedWon', ah.total_closed_won,
-                'totalClosedLost', ah.total_closed_lost, 'totalClosedNeutral', ah.total_closed_neutral
+                'totalClosedLost', ah.total_closed_lost, 'totalClosedBySystem', ah.total_closed_by_system
             )
             FROM active_head ah
         ),
@@ -580,8 +585,8 @@ BEGIN
         'endDate', v_end,
         'rangeDays', v_range_days,
         'workingDays', v_working_days,
-        'callTargetPerDay', v_call_target,
-        'visitTargetPerDay', v_visit_target
+        'callTargetPerDay', (SELECT avg(call_target) FROM member_eval WHERE role='RM'),
+        'visitTargetPerDay', (SELECT avg(visit_target) FROM member_eval WHERE role='RM')
     ) INTO v_result;
 
     RETURN v_result;
@@ -664,18 +669,13 @@ BEGIN
             vp.status_code,
             vp.status_name,
             vp.closed_result,
-            CASE
-                WHEN vp.status <> 'Closed' THEN 'pending'
-                WHEN fn_closed_result_class('CLOSED',vp.outcome_type) = 'WON' THEN 'closed_won'
-                WHEN fn_closed_result_class('CLOSED',vp.outcome_type) = 'LOST' THEN 'closed_lost'
-                ELSE 'closed_neutral'
+            vp.status_class_code,
+            CASE vp.status_class_code
+                WHEN 'CLOSED_WON' THEN 'closed_won'
+                WHEN 'CLOSED_LOST' THEN 'closed_lost'
+                WHEN 'CLOSED_BY_SYSTEM' THEN 'closed_by_system'
+                ELSE 'pending'
             END AS outcome,
-            CASE
-                WHEN vp.status <> 'Closed' THEN 'Pending'
-                WHEN fn_closed_result_class('CLOSED',vp.outcome_type) = 'WON' THEN 'Closed Won'
-                WHEN fn_closed_result_class('CLOSED',vp.outcome_type) = 'LOST' THEN 'Closed Lost'
-                ELSE 'Selesai aktivitas'
-            END AS outcome_label,
             vp.amount,
             vp.activity_type,
             vp.activity_result,
@@ -766,7 +766,7 @@ BEGIN
             COUNT(*) FILTER (WHERE outcome = 'pending')::int AS pending_cnt,
             COUNT(*) FILTER (WHERE outcome = 'closed_won')::int AS closed_won_cnt,
             COUNT(*) FILTER (WHERE outcome = 'closed_lost')::int AS closed_lost_cnt,
-            COUNT(*) FILTER (WHERE outcome = 'closed_neutral')::int AS closed_neutral_cnt
+            COUNT(*) FILTER (WHERE outcome = 'closed_by_system')::int AS closed_by_system_cnt
         FROM branch_rm_scoped
     ),
     filtered_points AS (
@@ -776,7 +776,7 @@ BEGIN
            OR (v_status = 'PENDING' AND brs.outcome = 'pending')
            OR (v_status = 'CLOSED_WON' AND brs.outcome = 'closed_won')
            OR (v_status = 'CLOSED_LOST' AND brs.outcome = 'closed_lost')
-           OR (v_status = 'CLOSED_NEUTRAL' AND brs.outcome = 'closed_neutral')
+           OR (v_status = 'CLOSED_BY_SYSTEM' AND brs.outcome = 'closed_by_system')
         ORDER BY brs.visited_at DESC, brs.activity_id, brs.lead_id
         LIMIT 300
     ),
@@ -789,7 +789,7 @@ BEGIN
             COUNT(*) FILTER (WHERE fp.outcome = 'pending')::int AS pending_count,
             COUNT(*) FILTER (WHERE fp.outcome = 'closed_won')::int AS closed_won_count,
             COUNT(*) FILTER (WHERE fp.outcome = 'closed_lost')::int AS closed_lost_count,
-            COUNT(*) FILTER (WHERE fp.outcome = 'closed_neutral')::int AS closed_neutral_count,
+            COUNT(*) FILTER (WHERE fp.outcome = 'closed_by_system')::int AS closed_by_system_count,
             COUNT(*)::int AS total_count,
             COALESCE(SUM(fp.amount), 0)::numeric(20,2) AS total_amount,
             AVG(fp.lat)::double precision AS center_lat,
@@ -821,7 +821,7 @@ BEGIN
                     'statusName', fp.status_name,
                     'closedResult', fp.closed_result,
                     'outcome', fp.outcome,
-                    'outcomeLabel', fp.outcome_label,
+                    'statusClassCode', fp.status_class_code,
                     'amount', fp.amount,
                     'activityType', fp.activity_type,
                     'activityResult', fp.activity_result,
@@ -839,7 +839,7 @@ BEGIN
                 'all', sc.all_cnt,
                 'pending', sc.pending_cnt,
                 'closedWon', sc.closed_won_cnt,
-                'closedLost', sc.closed_lost_cnt, 'closedNeutral', sc.closed_neutral_cnt
+                'closedLost', sc.closed_lost_cnt, 'closedBySystem', sc.closed_by_system_cnt
             )
             FROM status_counts_cte sc
         ),
@@ -874,7 +874,7 @@ BEGIN
                     'region', bc.region,
                     'pendingCount', bc.pending_count,
                     'closedWonCount', bc.closed_won_count,
-                    'closedLostCount', bc.closed_lost_count, 'closedNeutralCount', bc.closed_neutral_count,
+                    'closedLostCount', bc.closed_lost_count, 'closedBySystemCount', bc.closed_by_system_count,
                     'totalCount', bc.total_count,
                     'totalAmount', bc.total_amount,
                     'centerLat', bc.center_lat,

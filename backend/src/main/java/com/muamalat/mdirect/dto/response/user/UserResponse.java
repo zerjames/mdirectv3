@@ -11,6 +11,7 @@ public record UserResponse(
     String salesAccount,
     String nik,
     String name,
+    String avatarUrl,
     String position,
     String positionCode,
     UUID positionId,

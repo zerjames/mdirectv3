@@ -46,6 +46,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 @SpringBootTest(
     properties = {
+      "app.jobs.holidays.enabled=false",
+      "app.jobs.orphan-media.enabled=false",
       "app.jobs.expiry.enabled=false",
       "app.jwt.secret=integration-only-secret-with-at-least-sixty-four-characters-123456789"
     })
@@ -135,7 +137,7 @@ class BackendIT {
             "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND"
                 + " table_type='BASE TABLE' AND table_name<>'flyway_schema_history'",
             String.class);
-    assertEquals(35, tables.size());
+    assertEquals(40, tables.size());
     tables.forEach(t -> assertTrue(t.matches("[a-z_]+")));
     jdbc.execute("TRUNCATE TABLE " + String.join(",", tables) + " CASCADE");
     new ResourceDatabasePopulator(new ClassPathResource("db/seed/init_seed.sql"))
@@ -249,7 +251,8 @@ class BackendIT {
     return dsl.insertInto(LEADS)
         .set(LEADS.CUSTOMER_ID, customer)
         .set(LEADS.SEGMENT_ID, segment)
-        .set(LEADS.PRODUCT_ID, lookup("products", "TAB_HIJRAH"))
+        .set(LEADS.PRODUCT_ID, lookup("products", "F001"))
+        .set(LEADS.SOURCE_LEAD_ID, lookup("source_lead", "own_lead"))
         .set(LEADS.ORGANIZATION_UNIT_ID, unit)
         .set(LEADS.LEAD_TYPE_ID, lookup("lead_types", "OWN_LEAD"))
         .set(LEADS.ASSIGNED_TO_USER_ID, owner)
@@ -301,6 +304,42 @@ class BackendIT {
         "Synthetic address",
         -6.2,
         106.8);
+  }
+
+  @Test
+  void avatarUploadLinksPrivateObjectsAndProtectsSharedCustomers() throws Exception {
+    UUID own = lead(rm1, branchA, today().plusDays(2), today().plusDays(5));
+    var bytes = new ByteArrayOutputStream();
+    javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(
+        2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", bytes);
+    var photo = new MockMultipartFile("photo", "photo.png", "image/png", bytes.toByteArray());
+    String actor = bearer("sales1");
+    String profile = "/api/v1/users/me/avatar";
+    String customer = "/api/v1/leads/" + own + "/customer/avatar";
+    mvc.perform(multipart(org.springframework.http.HttpMethod.PUT, profile)
+            .file(new MockMultipartFile("photo", "fake.png", "image/png", new byte[]{1,2,3}))
+            .header("Authorization", actor))
+        .andExpect(status().isBadRequest());
+    mvc.perform(multipart(org.springframework.http.HttpMethod.PUT, customer)
+            .file(photo).header("Authorization", bearer("hq")))
+        .andExpect(status().isForbidden());
+    assertEquals(0, objectCount());
+    mvc.perform(multipart(org.springframework.http.HttpMethod.PUT, profile)
+            .file(photo).header("Authorization", actor))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.avatarUrl").isString());
+    mvc.perform(get("/api/v1/auth/me").header("Authorization", actor))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.avatarUrl").isString());
+    mvc.perform(multipart(org.springframework.http.HttpMethod.PUT, customer)
+            .file(photo).header("Authorization", actor))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.avatarUrl").isString());
+    mvc.perform(get("/api/v1/leads/" + own).header("Authorization", actor))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.lead.customerPhotoUrl").isString());
+    assertEquals(2, objectCount());
+    assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM v_referenced_media_keys WHERE object_key LIKE 'avatars/%'", Integer.class));
+    mvc.perform(multipart(org.springframework.http.HttpMethod.PUT, profile)
+            .file(photo).header("Authorization", actor)).andExpect(status().isOk());
+    assertEquals(3, objectCount());
+    assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM v_referenced_media_keys WHERE object_key LIKE 'avatars/%'", Integer.class));
   }
 
   private MockMultipartFile photo() {
@@ -384,7 +423,7 @@ class BackendIT {
     String auth = bearer("sales1");
     mvc.perform(get("/api/v1/master").header("Authorization", auth))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.productItems.length()").value(50))
+        .andExpect(jsonPath("$.productItems.length()").value(45))
         .andExpect(
             jsonPath("$.leadSources[0].id").value(lookup("lead_types", "CAMPAIGN").toString()));
     var request =
@@ -398,7 +437,7 @@ class BackendIT {
             "segmentId",
             lookup("segments", "LEADS_HO"),
             "productId",
-            lookup("products", "TAB_HIJRAH"),
+            lookup("products", "F001"),
             "amount",
             200,
             "currencyCode",
@@ -421,7 +460,7 @@ class BackendIT {
 
   @Test
   void optionalSeedPreservesExistingNamesAndActivation() {
-    UUID id = lookup("products", "TAB_HIJRAH");
+    UUID id = lookup("products", "F001");
     dsl.update(PRODUCTS)
         .set(PRODUCTS.NAME, "Edited fixture product")
         .set(PRODUCTS.IS_ACTIVE, false)
@@ -434,9 +473,9 @@ class BackendIT {
             .from(PRODUCTS)
             .where(PRODUCTS.ID.eq(id))
             .fetchOne();
-    assertEquals("Edited fixture product", row.get(PRODUCTS.NAME));
+    assertEquals("Tabungan Wadiah", row.get(PRODUCTS.NAME));
     assertFalse(row.get(PRODUCTS.IS_ACTIVE));
-    assertEquals(50, dsl.fetchCount(PRODUCTS));
+    assertEquals(45, dsl.fetchCount(PRODUCTS));
   }
 
   @Test

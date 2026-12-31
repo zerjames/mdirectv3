@@ -44,7 +44,7 @@ BEGIN
  SELECT id::text INTO segment_key FROM segments WHERE is_active LIMIT 1;
  SELECT id::text INTO category_key FROM customer_categories WHERE is_active LIMIT 1;
  SELECT s.id::text INTO pending_key FROM statuses s JOIN status_classes sc ON sc.id=s.status_class_id WHERE s.is_active AND s.is_selectable_result AND sc.code='PENDING' LIMIT 1;
- SELECT s.id::text INTO won_key FROM statuses s JOIN status_classes sc ON sc.id=s.status_class_id WHERE s.is_active AND s.is_selectable_result AND fn_closed_result_class(sc.code,s.outcome_type)='WON' LIMIT 1;
+ SELECT s.id::text INTO won_key FROM statuses s JOIN status_classes sc ON sc.id=s.status_class_id WHERE s.is_active AND s.is_selectable_result AND sc.code='CLOSED_WON' LIMIT 1;
  SELECT id::text INTO call_key FROM activity_types WHERE is_active AND kpi_channel='CALL' LIMIT 1;
  lead_a:=fn_create_own_lead(actor,'CAL-SMOKE-'||gen_random_uuid(),'Calendar smoke',category_key,segment_key,product_key,'OWN_LEAD','IDR',100,NULL,today,now());
  lead_b:=fn_create_own_lead(actor,(SELECT c.reference_no FROM leads l JOIN customers c ON c.id=l.customer_id WHERE l.id=lead_a),'Calendar smoke',category_key,segment_key,product_key,'OWN_LEAD','IDR',100,NULL,today,now());

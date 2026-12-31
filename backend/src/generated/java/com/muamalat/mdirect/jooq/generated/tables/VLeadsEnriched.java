@@ -187,16 +187,6 @@ public class VLeadsEnriched extends TableImpl<Record> {
     public final TableField<Record, String> STATUS_NAME = createField(DSL.name("status_name"), SQLDataType.VARCHAR(200), this, "");
 
     /**
-     * The column <code>public.v_leads_enriched.outcome_type</code>.
-     */
-    public final TableField<Record, String> OUTCOME_TYPE = createField(DSL.name("outcome_type"), SQLDataType.VARCHAR(16), this, "");
-
-    /**
-     * The column <code>public.v_leads_enriched.outcome_label</code>.
-     */
-    public final TableField<Record, String> OUTCOME_LABEL = createField(DSL.name("outcome_label"), SQLDataType.VARCHAR(80), this, "");
-
-    /**
      * The column <code>public.v_leads_enriched.due_date</code>.
      */
     public final TableField<Record, LocalDate> DUE_DATE = createField(DSL.name("due_date"), SQLDataType.LOCALDATE, this, "");
@@ -327,9 +317,15 @@ public class VLeadsEnriched extends TableImpl<Record> {
     public final TableField<Record, String> SOURCE_CODE = createField(DSL.name("source_code"), SQLDataType.CLOB, this, "");
 
     /**
-     * The column <code>public.v_leads_enriched.closed_result_class</code>.
+     * The column
+     * <code>public.v_leads_enriched.customer_avatar_object_key</code>.
      */
-    public final TableField<Record, String> CLOSED_RESULT_CLASS = createField(DSL.name("closed_result_class"), SQLDataType.CLOB, this, "");
+    public final TableField<Record, String> CUSTOMER_AVATAR_OBJECT_KEY = createField(DSL.name("customer_avatar_object_key"), SQLDataType.CLOB, this, "");
+
+    /**
+     * The column <code>public.v_leads_enriched.created_by</code>.
+     */
+    public final TableField<Record, UUID> CREATED_BY = createField(DSL.name("created_by"), SQLDataType.UUID, this, "");
 
     private VLeadsEnriched(Name alias, Table<Record> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);
@@ -344,7 +340,7 @@ public class VLeadsEnriched extends TableImpl<Record> {
          cc.id AS customer_category_id,
          cc.code AS customer_category_code,
          cc.name AS customer_category,
-         cc.is_priority AS is_priority_customer,
+         (cc.is_priority OR ((p.name)::text ~* '(prioritas|priority)'::text) OR ((seg.name)::text ~* '(prioritas|priority)'::text) OR ((lt.name)::text ~* '(prioritas|priority)'::text)) AS is_priority_customer,
          lt.id AS lead_type_id,
          lt.code AS lead_type_code,
          lt.name AS leads_type,
@@ -360,16 +356,10 @@ public class VLeadsEnriched extends TableImpl<Record> {
          ou.region AS unit_region,
          l.amount,
          l.currency_code,
-             CASE sc.code
-                 WHEN 'CLOSED'::text THEN 'Closed'::text
-                 WHEN 'PENDING'::text THEN 'Pending'::text
-                 ELSE 'Open'::text
-             END AS status,
+         (sc.name)::text AS status,
          sc.code AS status_class_code,
          st.code AS status_code,
          st.name AS status_name,
-         st.outcome_type,
-         st.outcome_label,
          l.due_date,
          l.expired_date,
          l.closed_at,
@@ -386,27 +376,28 @@ public class VLeadsEnriched extends TableImpl<Record> {
          (vis.longitude)::double precision AS last_visit_lng,
          COALESCE(last_act.summary,
              CASE
-                 WHEN ((sc.code)::text = 'CLOSED'::text) THEN ('Closed — '::text || (st.name)::text)
+                 WHEN ((sc.code)::text = ANY ((ARRAY['CLOSED_WON'::character varying, 'CLOSED_LOST'::character varying, 'CLOSED_BY_SYSTEM'::character varying])::text[])) THEN ('Closed — '::text || (st.name)::text)
                  ELSE 'System — Lead Dibuat'::text
              END) AS last_activity_summary,
          COALESCE(act_stats.photo_count, 0) AS photo_count,
          COALESCE(cmt_stats.comment_count, 0) AS comment_count,
              CASE
-                 WHEN ((sc.code)::text = 'CLOSED'::text) THEN st.name
+                 WHEN ((sc.code)::text = ANY ((ARRAY['CLOSED_WON'::character varying, 'CLOSED_LOST'::character varying, 'CLOSED_BY_SYSTEM'::character varying])::text[])) THEN st.name
                  ELSE NULL::character varying
              END AS closed_result,
          l.created_at,
          l.updated_at,
-         (((sc.code)::text <> 'CLOSED'::text) AND (l.due_date IS NOT NULL) AND (l.due_date < ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Jakarta'::text))::date)) AS is_overdue,
-         (((sc.code)::text = 'CLOSED'::text) AND ((st.outcome_type)::text = 'SYSTEM'::text)) AS is_closed_by_system,
-         (((sc.code)::text = 'CLOSED'::text) AND ((st.outcome_type)::text = 'WON'::text)) AS is_closed_won,
+         (((sc.code)::text = ANY ((ARRAY['OPEN'::character varying, 'PENDING'::character varying])::text[])) AND (l.due_date IS NOT NULL) AND (l.due_date < ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Jakarta'::text))::date)) AS is_overdue,
+         ((sc.code)::text = 'CLOSED_BY_SYSTEM'::text) AS is_closed_by_system,
+         ((sc.code)::text = 'CLOSED_WON'::text) AS is_closed_won,
          l.channel_id,
          ch.name AS channel,
          ch.code AS channel_code,
          l.source_lead_id,
          src.name AS source,
          src.code AS source_code,
-         fn_closed_result_class((sc.code)::text, (st.outcome_type)::text) AS closed_result_class
+         c.avatar_object_key AS customer_avatar_object_key,
+         l.created_by
         FROM (((((((((((((((leads l
           JOIN customers c ON ((c.id = l.customer_id)))
           JOIN customer_categories cc ON ((cc.id = c.customer_category_id)))
